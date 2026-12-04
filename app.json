@@ -1,15 +1,20 @@
 {
   "expo": {
-    "name": "utility-bill-mate",
+    "name": "Utility Bill-Mate",
     "slug": "utility-bill-mate",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.utilitybillmate.app"
     },
     "android": {
+      "package": "com.utilitybillmate.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -20,6 +25,17 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-sqlite",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Utility Bill-Mate to snap meter photos for monthly bills.",
+          "photosPermission": "Allow Utility Bill-Mate to attach meter photos from your gallery.",
+          "microphonePermission": false
+        }
+      ]
+    ]
   }
 }

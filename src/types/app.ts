@@ -58,6 +58,7 @@ export interface BuildingUtilitySettingsRecord {
   rateMode: RateMode;
   ratePrecision: RatePrecision;
   defaultLandlordDeduction: number;
+  defaultWaterMinimum: number;
   rootRemainderRule: RemainderSplitRule;
 }
 
@@ -83,6 +84,7 @@ export interface BillingCycleDraft {
   mainBillAmount: string;
   mainTotalUsage: string;
   landlordDeductionAmount: string;
+  waterMinimumCharge: string;
   rateMode: RateMode;
   manualRate: string;
   ratePrecision: RatePrecision;
@@ -100,6 +102,7 @@ export interface SavedBillingCycleRecord {
   mainBillAmount: number;
   mainTotalUsage: number;
   landlordDeductionAmount: number;
+  waterMinimumCharge: number;
   rateMode: RateMode;
   manualRate: number | null;
   ratePrecision: RatePrecision;

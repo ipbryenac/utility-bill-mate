@@ -22,7 +22,7 @@ import type {
 } from '../types/app.ts';
 import { parseOptionalNumber } from '../engine/networkMapper.ts';
 import { parseAndValidateBackup, serializeBackup, type UtilityBillMateBackup } from './backupFormat.ts';
-import { runMigrations, type DatabaseAdapter } from './schema.ts';
+import { insertSavedCycleAndSnapshotsInTx, runMigrations, type DatabaseAdapter } from './schema.ts';
 import { buildDefaultSeedPayload, type SeedPayload } from './seedData.ts';
 
 interface BuildingRow {
@@ -72,6 +72,7 @@ interface SettingsRow {
   rate_mode: RateMode;
   rate_precision: RatePrecision;
   default_landlord_deduction: number;
+  default_water_minimum: number | null;
   root_remainder_rule: RemainderSplitRule;
 }
 
@@ -84,6 +85,7 @@ interface CycleRow {
   main_bill_amount: number;
   main_total_usage: number;
   landlord_deduction_amount: number;
+  water_minimum_charge: number | null;
   rate_mode: RateMode;
   manual_rate: number | null;
   rate_precision: RatePrecision;
@@ -180,6 +182,7 @@ function mapSettings(row: SettingsRow): BuildingUtilitySettingsRecord {
     rateMode: row.rate_mode,
     ratePrecision: row.rate_precision,
     defaultLandlordDeduction: row.default_landlord_deduction,
+    defaultWaterMinimum: row.default_water_minimum ?? 0,
     rootRemainderRule: row.root_remainder_rule,
   };
 }
@@ -194,6 +197,7 @@ function mapCycle(row: CycleRow): SavedBillingCycleRecord {
     mainBillAmount: row.main_bill_amount,
     mainTotalUsage: row.main_total_usage,
     landlordDeductionAmount: row.landlord_deduction_amount,
+    waterMinimumCharge: row.water_minimum_charge ?? 0,
     rateMode: row.rate_mode,
     manualRate: row.manual_rate,
     ratePrecision: row.rate_precision,
@@ -278,80 +282,32 @@ async function insertSeedDataInTx(db: DatabaseAdapter, payload: SeedPayload): Pr
   }
   for (const s of payload.settings) {
     await db.run(
-      'INSERT INTO building_utility_settings (building_id, utility_type, rate_mode, rate_precision, default_landlord_deduction, root_remainder_rule) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO building_utility_settings (building_id, utility_type, rate_mode, rate_precision, default_landlord_deduction, default_water_minimum, root_remainder_rule) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         s.buildingId,
         s.utilityType,
         s.rateMode,
         s.ratePrecision,
         s.defaultLandlordDeduction,
+        s.defaultWaterMinimum ?? 0,
         s.rootRemainderRule,
       ]
     );
   }
-  for (const c of payload.savedCycles) {
-    await db.run(
-      `INSERT INTO billing_cycles (
-        id, building_id, building_name, utility_type, billing_month,
-        main_bill_amount, main_total_usage, landlord_deduction_amount,
-        rate_mode, manual_rate, rate_precision, effective_rate,
-        root_remainder_rule, reconciliation_variance, computed_json, saved_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        c.id,
-        c.buildingId,
-        c.buildingName,
-        c.utilityType,
-        c.billingMonth,
-        c.mainBillAmount,
-        c.mainTotalUsage,
-        c.landlordDeductionAmount,
-        c.rateMode,
-        c.manualRate,
-        c.ratePrecision,
-        c.effectiveRate,
-        c.rootRemainderRule,
-        c.reconciliationVariance,
-        JSON.stringify(c.result),
-        c.savedAt,
-      ]
-    );
-  }
+  const snapshotsByCycle = new Map<string, UnitBillSnapshotRecord[]>();
   for (const snap of payload.snapshots) {
-    await db.run(
-      `INSERT INTO unit_bill_snapshots (
-        id, cycle_id, building_id, utility_type, billing_month,
-        unit_id, unit_name, tenant_name, zone_name, occupancy_status,
-        meter_mode, previous_reading, current_reading, base_usage,
-        remainder_usage, total_usage, effective_rate, amount_due,
-        is_billable, photo_uri, payment_status, paid_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        snap.id,
-        snap.cycleId,
-        snap.buildingId,
-        snap.utilityType,
-        snap.billingMonth,
-        snap.unitId,
-        snap.unitName,
-        snap.tenantName,
-        snap.zoneName,
-        snap.occupancyStatus,
-        snap.meterMode,
-        snap.previousReading,
-        snap.currentReading,
-        snap.baseUsage,
-        snap.remainderUsage,
-        snap.totalUsage,
-        snap.effectiveRate,
-        snap.amountDue,
-        snap.isBillable ? 1 : 0,
-        snap.photoUri,
-        snap.paymentStatus,
-        snap.paidAt,
-      ]
-    );
+    const list = snapshotsByCycle.get(snap.cycleId) ?? [];
+    list.push(snap);
+    snapshotsByCycle.set(snap.cycleId, list);
   }
+  for (const c of payload.savedCycles) {
+    await insertSavedCycleAndSnapshotsInTx(db, c, snapshotsByCycle.get(c.id) ?? []);
+  }
+}
+
+async function deleteCycleAndSnapshotsInTx(db: DatabaseAdapter, cycleId: string): Promise<void> {
+  await db.run('DELETE FROM unit_bill_snapshots WHERE cycle_id = ?', [cycleId]);
+  await db.run('DELETE FROM billing_cycles WHERE id = ?', [cycleId]);
 }
 
 export class BillingRepository {
@@ -436,6 +392,7 @@ export class BillingRepository {
           rateMode: 'derived_from_net_bill',
           ratePrecision: utilityType === 'electric' ? 'truncate_4' : 'exact',
           defaultLandlordDeduction: 0,
+          defaultWaterMinimum: 0,
           rootRemainderRule: 'landlord_absorbs',
         };
 
@@ -473,12 +430,13 @@ export class BillingRepository {
       );
       for (const utilityType of ['electric', 'water'] as const) {
         await this.db.run(
-          'INSERT INTO building_utility_settings (building_id, utility_type, rate_mode, rate_precision, default_landlord_deduction, root_remainder_rule) VALUES (?, ?, ?, ?, ?, ?)',
+          'INSERT INTO building_utility_settings (building_id, utility_type, rate_mode, rate_precision, default_landlord_deduction, default_water_minimum, root_remainder_rule) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [
             id,
             utilityType,
             'derived_from_net_bill',
             utilityType === 'electric' ? 'truncate_4' : 'exact',
+            0,
             0,
             'landlord_absorbs',
           ]
@@ -490,18 +448,30 @@ export class BillingRepository {
   }
 
   async deleteBuilding(buildingId: string): Promise<void> {
-    await this.db.run('DELETE FROM buildings WHERE id = ?', [buildingId]);
+    await this.db.withTransaction(async () => {
+      await this.db.run('DELETE FROM unit_bill_snapshots WHERE building_id = ?', [buildingId]);
+      await this.db.run('DELETE FROM billing_cycles WHERE building_id = ?', [buildingId]);
+      await this.db.run('DELETE FROM building_utility_settings WHERE building_id = ?', [buildingId]);
+      await this.db.run(
+        'DELETE FROM unit_utility_configs WHERE unit_id IN (SELECT id FROM units WHERE building_id = ?)',
+        [buildingId]
+      );
+      await this.db.run('DELETE FROM units WHERE building_id = ?', [buildingId]);
+      await this.db.run('DELETE FROM utility_zones WHERE building_id = ?', [buildingId]);
+      await this.db.run('DELETE FROM buildings WHERE id = ?', [buildingId]);
+    });
   }
 
   async updateBuildingSettings(settings: BuildingUtilitySettingsRecord): Promise<void> {
     await this.db.run(
       `INSERT INTO building_utility_settings (
-        building_id, utility_type, rate_mode, rate_precision, default_landlord_deduction, root_remainder_rule
-      ) VALUES (?, ?, ?, ?, ?, ?)
+        building_id, utility_type, rate_mode, rate_precision, default_landlord_deduction, default_water_minimum, root_remainder_rule
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(building_id, utility_type) DO UPDATE SET
         rate_mode = excluded.rate_mode,
         rate_precision = excluded.rate_precision,
         default_landlord_deduction = excluded.default_landlord_deduction,
+        default_water_minimum = excluded.default_water_minimum,
         root_remainder_rule = excluded.root_remainder_rule`,
       [
         settings.buildingId,
@@ -509,6 +479,7 @@ export class BillingRepository {
         settings.rateMode,
         settings.ratePrecision,
         settings.defaultLandlordDeduction,
+        settings.defaultWaterMinimum,
         settings.rootRemainderRule,
       ]
     );
@@ -569,7 +540,10 @@ export class BillingRepository {
   }
 
   async deleteUnit(unitId: string): Promise<void> {
-    await this.db.run('DELETE FROM units WHERE id = ?', [unitId]);
+    await this.db.withTransaction(async () => {
+      await this.db.run('DELETE FROM unit_utility_configs WHERE unit_id = ?', [unitId]);
+      await this.db.run('DELETE FROM units WHERE id = ?', [unitId]);
+    });
   }
 
   async updateUnitUtilityConfig(config: UnitUtilityConfigRecord): Promise<void> {
@@ -635,7 +609,10 @@ export class BillingRepository {
   }
 
   async deleteZone(zoneId: string): Promise<void> {
-    await this.db.run('DELETE FROM utility_zones WHERE id = ?', [zoneId]);
+    await this.db.withTransaction(async () => {
+      await this.db.run('UPDATE unit_utility_configs SET zone_id = NULL WHERE zone_id = ?', [zoneId]);
+      await this.db.run('DELETE FROM utility_zones WHERE id = ?', [zoneId]);
+    });
   }
 
   async saveBillingCycle(params: {
@@ -648,22 +625,26 @@ export class BillingRepository {
     const now = new Date().toISOString();
 
     await this.db.withTransaction(async () => {
-      // Remove any prior snapshot for the same building + utility + month so updates replace cleanly
+      // Remove any prior cycle/snapshots for the same building + utility + month so updates replace cleanly
       const existing = await this.db.getFirst<{ id: string }>(
         'SELECT id FROM billing_cycles WHERE building_id = ? AND utility_type = ? AND billing_month = ?',
         [draft.buildingId, draft.utilityType, draft.billingMonth]
       );
       if (existing) {
-        await this.db.run('DELETE FROM billing_cycles WHERE id = ?', [existing.id]);
+        await deleteCycleAndSnapshotsInTx(this.db, existing.id);
       }
+      await this.db.run(
+        'DELETE FROM unit_bill_snapshots WHERE building_id = ? AND utility_type = ? AND billing_month = ?',
+        [draft.buildingId, draft.utilityType, draft.billingMonth]
+      );
 
       await this.db.run(
         `INSERT INTO billing_cycles (
           id, building_id, building_name, utility_type, billing_month,
-          main_bill_amount, main_total_usage, landlord_deduction_amount,
+          main_bill_amount, main_total_usage, landlord_deduction_amount, water_minimum_charge,
           rate_mode, manual_rate, rate_precision, effective_rate,
           root_remainder_rule, reconciliation_variance, computed_json, saved_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           cycleId,
           draft.buildingId,
@@ -673,6 +654,7 @@ export class BillingRepository {
           result.mainBillAmount,
           result.mainTotalUsage,
           result.landlordDeductionAmount,
+          result.waterMinimumCharge ?? 0,
           draft.rateMode,
           parseOptionalNumber(draft.manualRate),
           draft.ratePrecision,
@@ -763,7 +745,9 @@ export class BillingRepository {
 
   async listAllSnapshots(): Promise<UnitBillSnapshotRecord[]> {
     const rows = await this.db.getAll<SnapshotRow>(
-      'SELECT * FROM unit_bill_snapshots ORDER BY billing_month DESC, unit_name ASC'
+      `SELECT * FROM unit_bill_snapshots
+       WHERE cycle_id IN (SELECT id FROM billing_cycles)
+       ORDER BY billing_month DESC, unit_name ASC`
     );
     return rows.map(mapSnapshot);
   }
@@ -777,7 +761,9 @@ export class BillingRepository {
   }
 
   async deleteBillingCycle(cycleId: string): Promise<void> {
-    await this.db.run('DELETE FROM billing_cycles WHERE id = ?', [cycleId]);
+    await this.db.withTransaction(async () => {
+      await deleteCycleAndSnapshotsInTx(this.db, cycleId);
+    });
   }
 
   async exportBackupJson(): Promise<string> {
@@ -800,7 +786,9 @@ export class BillingRepository {
       await this.db.getAll<CycleRow>('SELECT * FROM billing_cycles ORDER BY billing_month DESC')
     ).map(mapCycle);
     const snapshots = (
-      await this.db.getAll<SnapshotRow>('SELECT * FROM unit_bill_snapshots')
+      await this.db.getAll<SnapshotRow>(
+        'SELECT * FROM unit_bill_snapshots WHERE cycle_id IN (SELECT id FROM billing_cycles)'
+      )
     ).map(mapSnapshot);
 
     return serializeBackup({
@@ -816,9 +804,14 @@ export class BillingRepository {
 
   async restoreBackupJson(rawJson: string): Promise<UtilityBillMateBackup> {
     const backup = parseAndValidateBackup(rawJson);
+    const validCycleIds = new Set(backup.data.savedCycles.map((c) => c.id));
+    const cleanedData = {
+      ...backup.data,
+      snapshots: backup.data.snapshots.filter((s) => validCycleIds.has(s.cycleId)),
+    };
     await this.db.withTransaction(async () => {
       await this.clearAllTables();
-      await insertSeedDataInTx(this.db, backup.data);
+      await insertSeedDataInTx(this.db, cleanedData);
     });
     return backup;
   }

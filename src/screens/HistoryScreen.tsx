@@ -120,18 +120,17 @@ export function HistoryScreen({
     );
   }, [cycles, snapshots, workspaces, filterBuildingId]);
 
-  const totalUnpaid = useMemo(
-    () =>
-      snapshots
-        .filter(
-          (s) =>
-            s.isBillable &&
-            s.paymentStatus === 'unpaid' &&
-            (filterBuildingId === 'all' || s.buildingId === filterBuildingId)
-        )
-        .reduce((sum, s) => sum + s.amountDue, 0),
-    [snapshots, filterBuildingId]
-  );
+  const totalUnpaid = useMemo(() => {
+    const validCycleIds = new Set(filteredCycles.map((c) => c.id));
+    return snapshots
+      .filter(
+        (s) =>
+          validCycleIds.has(s.cycleId) &&
+          s.isBillable &&
+          s.paymentStatus === 'unpaid'
+      )
+      .reduce((sum, s) => sum + s.amountDue, 0);
+  }, [snapshots, filteredCycles]);
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>

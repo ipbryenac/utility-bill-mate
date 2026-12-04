@@ -69,7 +69,7 @@ function resolveScope(
   nodes: BillingNodeInput[],
   parentZone: { id: string; name: string } | null,
   ctx: ResolvedUsageContext
-): { totalExplicitAndAbsorbedUsage: number } {
+): { explicitUsage: number; remainderUsage: number } {
   const explicitUsages = new Map<string, number>();
   const absorberNodes: BillingNodeInput[] = [];
   let explicitSum = 0;
@@ -156,8 +156,8 @@ function resolveScope(
           previousReading: prev,
           currentReading: curr,
           zoneTotalUsage: usage,
-          explicitChildUsage: roundTo(childResult.totalExplicitAndAbsorbedUsage, 4),
-          remainderUsage: roundTo(Math.max(0, usage - childResult.totalExplicitAndAbsorbedUsage), 4),
+          explicitChildUsage: roundTo(childResult.explicitUsage, 4),
+          remainderUsage: roundTo(childResult.remainderUsage, 4),
           remainderRule: node.remainderRule,
           photoUri: node.photoUri ?? null,
         });
@@ -228,15 +228,15 @@ function resolveScope(
           previousReading: null,
           currentReading: null,
           zoneTotalUsage: roundTo(assigned, 4),
-          explicitChildUsage: roundTo(childResult.totalExplicitAndAbsorbedUsage, 4),
-          remainderUsage: roundTo(Math.max(0, assigned - childResult.totalExplicitAndAbsorbedUsage), 4),
+          explicitChildUsage: roundTo(childResult.explicitUsage, 4),
+          remainderUsage: roundTo(childResult.remainderUsage, 4),
           remainderRule: node.remainderRule,
           photoUri: node.photoUri ?? null,
         });
       }
     }
 
-    return { totalExplicitAndAbsorbedUsage: explicitSum + rawRemainder };
+    return { explicitUsage: explicitSum, remainderUsage: rawRemainder };
   }
 
   // Pass 3: no absorber nodes; distribute remaining usage (e.g. hallway lights) if configured.
@@ -253,7 +253,7 @@ function resolveScope(
       ctx.warnings.push(
         `${scopeName}: ${roundTo(rawRemainder, 2)} unallocated remainder has no participating occupied units (attributed to landlord).`
       );
-      return { totalExplicitAndAbsorbedUsage: explicitSum };
+      return { explicitUsage: explicitSum, remainderUsage: rawRemainder };
     }
 
     if (remainderRule === 'split_equal') {
@@ -265,7 +265,7 @@ function resolveScope(
           line.totalUsage = roundTo(line.baseUsage + line.remainderUsage, 4);
         }
       }
-      return { totalExplicitAndAbsorbedUsage: explicitSum + rawRemainder };
+      return { explicitUsage: explicitSum, remainderUsage: rawRemainder };
     }
 
     if (remainderRule === 'split_proportional') {
@@ -283,11 +283,11 @@ function resolveScope(
         line.remainderUsage = roundTo(line.remainderUsage + share, 4);
         line.totalUsage = roundTo(line.baseUsage + line.remainderUsage, 4);
       }
-      return { totalExplicitAndAbsorbedUsage: explicitSum + rawRemainder };
+      return { explicitUsage: explicitSum, remainderUsage: rawRemainder };
     }
   }
 
-  return { totalExplicitAndAbsorbedUsage: explicitSum };
+  return { explicitUsage: explicitSum, remainderUsage: rawRemainder };
 }
 
 function hasOccupiedUnit(zone: ZoneNodeInput): boolean {
@@ -314,6 +314,10 @@ export function calculateBillingCycle(input: BillingCalculationInput): BillingCa
   const landlordDeductionAmount = Math.max(
     0,
     Number.isFinite(input.landlordDeductionAmount ?? 0) ? (input.landlordDeductionAmount ?? 0) : 0
+  );
+  const waterMinimumCharge = Math.max(
+    0,
+    Number.isFinite(input.waterMinimumCharge ?? 0) ? (input.waterMinimumCharge ?? 0) : 0
   );
   const mainTotalUsage = Math.max(0, Number.isFinite(input.mainTotalUsage) ? input.mainTotalUsage : 0);
 
@@ -354,6 +358,16 @@ export function calculateBillingCycle(input: BillingCalculationInput): BillingCa
   let rawRate = 0;
   if (input.rateMode === 'manual_rate') {
     rawRate = Math.max(0, input.manualRate ?? 0);
+  } else if (input.rateMode === 'derived_from_gross_bill') {
+    const grossVariableBill = Math.max(0, mainBillAmount - fixedUnitTotalAmount);
+    if (mainTotalUsage <= 0) {
+      if (grossVariableBill > 0) {
+        warnings.push('Main total usage is 0; rate cannot be derived.');
+      }
+      rawRate = 0;
+    } else {
+      rawRate = grossVariableBill / mainTotalUsage;
+    }
   } else if (input.rateMode === 'derived_from_billed_usage') {
     if (billedVariableUsage <= 0) {
       if (netVariableBillAmount > 0) {
@@ -377,6 +391,43 @@ export function calculateBillingCycle(input: BillingCalculationInput): BillingCa
 
   const effectiveRate = applyRatePrecision(rawRate, input.ratePrecision ?? 'exact');
 
+  const billableVariableLines = allLines.filter(
+    (line) => line.isBillableToTenant && line.meterMode !== 'fixed_amount'
+  );
+  const occupiedAbsorberLines = billableVariableLines.filter(
+    (line) => line.meterMode === 'absorber'
+  );
+  const grossAbsorberTotal = occupiedAbsorberLines.reduce(
+    (sum, line) => sum + line.totalUsage * effectiveRate,
+    0
+  );
+
+  let deductibleMinimum = 0;
+  let perTenantMinimumShare = 0;
+  if (waterMinimumCharge > 0) {
+    if (occupiedAbsorberLines.length === 0) {
+      warnings.push(
+        'Water Minimum Charge requires at least one occupied absorber unit; minimum split skipped.'
+      );
+    } else {
+      deductibleMinimum = waterMinimumCharge;
+      if (grossAbsorberTotal < waterMinimumCharge) {
+        deductibleMinimum = grossAbsorberTotal;
+        warnings.push(
+          `Absorber usage pool (₱${roundTo(grossAbsorberTotal, 2)}) is less than Water Minimum Charge (₱${roundTo(waterMinimumCharge, 2)}); absorber charge clamped to ₱0.`
+        );
+      }
+      if (landlordDeductionAmount > deductibleMinimum) {
+        warnings.push(
+          'Landlady share exceeds deductible Water Minimum; remaining tenant minimum share set to ₱0.'
+        );
+      }
+      const tenantMinimumPool = Math.max(0, deductibleMinimum - landlordDeductionAmount);
+      perTenantMinimumShare =
+        billableVariableLines.length > 0 ? tenantMinimumPool / billableVariableLines.length : 0;
+    }
+  }
+
   const unitBills: UnitBillLine[] = allLines.map((line) => {
     if (line.meterMode === 'fixed_amount' && line.occupancyStatus === 'occupied') {
       const unitInput = orderedUnits.find((u) => u.id === line.unitId);
@@ -389,10 +440,26 @@ export function calculateBillingCycle(input: BillingCalculationInput): BillingCa
       };
     }
 
-    const exact = line.totalUsage * effectiveRate;
+    const baseExact = line.totalUsage * effectiveRate;
+    if (!line.isBillableToTenant || deductibleMinimum <= 0) {
+      return {
+        ...line,
+        effectiveRate,
+        amountExact: baseExact,
+        amountRounded: roundTo(baseExact, 2),
+      };
+    }
+
+    const credit =
+      line.meterMode === 'absorber' && grossAbsorberTotal > 0
+        ? deductibleMinimum * (baseExact / grossAbsorberTotal)
+        : 0;
+    const exact = Math.max(0, baseExact - credit) + perTenantMinimumShare;
     return {
       ...line,
       effectiveRate,
+      minimumCreditAmount: roundTo(credit, 4),
+      minimumShareAmount: roundTo(perTenantMinimumShare, 4),
       amountExact: exact,
       amountRounded: roundTo(exact, 2),
     };
@@ -417,6 +484,7 @@ export function calculateBillingCycle(input: BillingCalculationInput): BillingCa
     unitLabel: input.utilityType === 'electric' ? 'kWh' : 'm³',
     mainBillAmount: roundTo(mainBillAmount, 2),
     landlordDeductionAmount: roundTo(landlordDeductionAmount, 2),
+    waterMinimumCharge: roundTo(waterMinimumCharge, 2),
     fixedUnitTotalAmount: roundTo(fixedUnitTotalAmount, 2),
     netVariableBillAmount: roundTo(netVariableBillAmount, 2),
     mainTotalUsage: roundTo(mainTotalUsage, 4),

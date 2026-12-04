@@ -53,6 +53,12 @@ export function formatTenantUtilityReceipt(
     }
 
     lines.push(`Rate: ${formatRate(line.effectiveRate)} / ${result.unitLabel}`);
+    if ((line.minimumCreditAmount ?? 0) > 0) {
+      lines.push(`Less Minimum Credit: -${formatPeso(line.minimumCreditAmount ?? 0)}`);
+    }
+    if ((line.minimumShareAmount ?? 0) > 0) {
+      lines.push(`Water Minimum Share: +${formatPeso(line.minimumShareAmount ?? 0)}`);
+    }
     lines.push(`Amount Due: ${formatPeso(line.amountRounded)}`);
   }
 

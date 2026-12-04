@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Alert,
   Image,
   StyleSheet,
   Text,
@@ -51,95 +52,100 @@ export function MeterRowCard({
   const isVacant = occupancyStatus === 'vacant';
   const showSubmeterInputs = meterMode === 'submetered';
 
+  const openPhotoMenu = () => {
+    if (photoUriResolved) {
+      Alert.alert('Meter Photo', 'Manage attached meter photo:', [
+        { text: 'View Photo', onPress: () => onViewPhoto(photoUriResolved) },
+        { text: 'Retake (Camera)', onPress: onCapturePhoto },
+        { text: 'Replace (Gallery)', onPress: onPickPhoto },
+        { text: 'Remove', style: 'destructive', onPress: onRemovePhoto },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+      return;
+    }
+    Alert.alert('Attach Meter Photo', `Add reading proof for ${title}:`, [
+      { text: 'Take Photo (Camera)', onPress: onCapturePhoto },
+      { text: 'Choose from Gallery', onPress: onPickPhoto },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
   return (
     <View style={[styles.card, isVacant && styles.cardVacant]}>
       <View style={styles.headerRow}>
         <View style={styles.titleBlock}>
-          <Text style={[styles.title, isVacant && styles.textMuted]}>{title}</Text>
-          {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+          <Text style={[styles.title, isVacant && styles.textMuted]} numberOfLines={1}>
+            {title}
+            {subtitle ? <Text style={styles.subtitleInline}> • {subtitle}</Text> : null}
+          </Text>
         </View>
-        <View style={styles.badgesRow}>
+
+        <View style={styles.rightHeader}>
           {isVacant ? (
             <View style={[styles.badge, styles.badgeVacant]}>
               <Text style={styles.badgeVacantText}>VACANT</Text>
             </View>
-          ) : null}
-          {badgeText ? (
-            <View style={[styles.badge, meterMode === 'absorber' ? styles.badgeAbsorber : styles.badgeNormal]}>
+          ) : badgeText ? (
+            <View
+              style={[
+                styles.badge,
+                meterMode === 'absorber' ? styles.badgeAbsorber : styles.badgeNormal,
+              ]}
+            >
               <Text style={styles.badgeText}>{badgeText}</Text>
             </View>
+          ) : null}
+
+          {showSubmeterInputs ? (
+            <TouchableOpacity style={styles.camBtn} onPress={openPhotoMenu}>
+              {photoUriResolved ? (
+                <Image source={{ uri: photoUriResolved }} style={styles.camThumb} />
+              ) : (
+                <Text style={styles.camIcon}>📷</Text>
+              )}
+            </TouchableOpacity>
           ) : null}
         </View>
       </View>
 
       {showSubmeterInputs ? (
-        <>
-          <View style={styles.inputsRow}>
-            <View style={styles.inputBox}>
-              <Text style={styles.inputLabel}>Previous</Text>
-              <TextInput
-                style={styles.input}
-                keyboardType="decimal-pad"
-                placeholder="0"
-                placeholderTextColor={COLORS.textMuted}
-                value={draft.previousReading}
-                onChangeText={(text) => onChangeDraft({ previousReading: text })}
-              />
-            </View>
-            <Text style={styles.arrow}>→</Text>
-            <View style={styles.inputBox}>
-              <Text style={styles.inputLabel}>Current</Text>
-              <TextInput
-                style={styles.input}
-                keyboardType="decimal-pad"
-                placeholder="Enter"
-                placeholderTextColor={COLORS.textMuted}
-                value={draft.currentReading}
-                onChangeText={(text) => onChangeDraft({ currentReading: text })}
-              />
-            </View>
-            <View style={styles.usagePill}>
-              <Text style={styles.usageLabel}>Used</Text>
-              <Text style={styles.usageValue}>
-                {computedBaseUsage !== undefined ? computedBaseUsage : 0} {unitLabel}
-              </Text>
-            </View>
+        <View style={styles.inputsRow}>
+          <View style={styles.inputBox}>
+            <Text style={styles.inputLabel}>Previous</Text>
+            <TextInput
+              style={styles.input}
+              keyboardType="decimal-pad"
+              placeholder="0"
+              placeholderTextColor={COLORS.textMuted}
+              value={draft.previousReading}
+              onChangeText={(text) => onChangeDraft({ previousReading: text })}
+            />
           </View>
-
-          <View style={styles.photoRow}>
-            {photoUriResolved ? (
-              <View style={styles.photoPreviewRow}>
-                <TouchableOpacity onPress={() => onViewPhoto(photoUriResolved)}>
-                  <Image source={{ uri: photoUriResolved }} style={styles.thumbnail} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.smallBtn}
-                  onPress={() => onViewPhoto(photoUriResolved)}
-                >
-                  <Text style={styles.smallBtnText}>View Photo</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.smallBtnDanger} onPress={onRemovePhoto}>
-                  <Text style={styles.smallBtnDangerText}>Remove</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.photoButtons}>
-                <TouchableOpacity style={styles.photoBtn} onPress={onCapturePhoto}>
-                  <Text style={styles.photoBtnText}>📷 Snap Meter</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.photoBtnSecondary} onPress={onPickPhoto}>
-                  <Text style={styles.photoBtnSecondaryText}>Gallery</Text>
-                </TouchableOpacity>
-              </View>
-            )}
+          <Text style={styles.arrow}>→</Text>
+          <View style={styles.inputBox}>
+            <Text style={styles.inputLabel}>Current</Text>
+            <TextInput
+              style={[styles.input, styles.inputCurrent]}
+              keyboardType="decimal-pad"
+              placeholder="Enter"
+              placeholderTextColor={COLORS.textMuted}
+              value={draft.currentReading}
+              onChangeText={(text) => onChangeDraft({ currentReading: text })}
+            />
           </View>
-        </>
+          <View style={styles.usagePill}>
+            <Text style={styles.usageLabel}>Used</Text>
+            <Text style={styles.usageValue}>
+              {computedBaseUsage !== undefined ? computedBaseUsage : 0} {unitLabel}
+            </Text>
+          </View>
+        </View>
       ) : null}
 
       {meterMode === 'absorber' ? (
         <View style={styles.infoBanner}>
           <Text style={styles.infoText}>
-            Auto-calculated remainder:{' '}
+            Auto-calculated share:{' '}
             <Text style={styles.bold}>
               {computedBaseUsage !== undefined ? computedBaseUsage : 0} {unitLabel}
             </Text>
@@ -171,7 +177,7 @@ export function MeterRowCard({
         <View style={styles.footerRow}>
           <Text style={styles.footerMeta}>
             {computedRemainderUsage > 0
-              ? `+ ${computedRemainderUsage} ${unitLabel} shared hallway/common`
+              ? `+ ${computedRemainderUsage} ${unitLabel} shared hallway`
               : ''}
           </Text>
           {computedAmount !== undefined && computedAmount !== null ? (
@@ -205,7 +211,7 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     marginBottom: SPACING.sm,
   },
   titleBlock: {
@@ -217,16 +223,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.text,
   },
-  subtitle: {
+  subtitleInline: {
     fontSize: 13,
+    fontWeight: '500',
     color: COLORS.textSecondary,
-    marginTop: 2,
   },
   textMuted: {
     color: COLORS.vacantText,
   },
-  badgesRow: {
+  rightHeader: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
   badge: {
@@ -253,6 +260,24 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.vacantText,
   },
+  camBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.cardMuted,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  camIcon: {
+    fontSize: 16,
+  },
+  camThumb: {
+    width: '100%',
+    height: '100%',
+  },
   inputsRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -278,6 +303,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.text,
   },
+  inputCurrent: {
+    backgroundColor: COLORS.white,
+    borderColor: COLORS.primary,
+  },
   arrow: {
     fontSize: 16,
     color: COLORS.textMuted,
@@ -291,7 +320,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 7,
     alignItems: 'center',
-    minWidth: 74,
+    minWidth: 72,
   },
   usageLabel: {
     fontSize: 10,
@@ -302,71 +331,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.primaryDark,
-  },
-  photoRow: {
-    marginTop: SPACING.sm,
-  },
-  photoButtons: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-  },
-  photoBtn: {
-    backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADIUS.sm,
-  },
-  photoBtnText: {
-    color: COLORS.primaryDark,
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  photoBtnSecondary: {
-    backgroundColor: COLORS.cardMuted,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADIUS.sm,
-  },
-  photoBtnSecondaryText: {
-    color: COLORS.textSecondary,
-    fontWeight: '600',
-    fontSize: 12,
-  },
-  photoPreviewRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  thumbnail: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  smallBtn: {
-    backgroundColor: COLORS.cardMuted,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: RADIUS.sm,
-  },
-  smallBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
-  smallBtnDanger: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
-  smallBtnDangerText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.danger,
   },
   infoBanner: {
     backgroundColor: COLORS.cardMuted,
@@ -401,7 +365,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   amountDue: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
     color: COLORS.primaryDark,
   },

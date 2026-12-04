@@ -27,7 +27,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/engine/billingEngine.test.ts src/engine/networkMapper.test.ts src/engine/receiptFormatter.test.ts src/db/repository.test.ts"
+    "test": "node --test src/engine/billingEngine.test.ts src/engine/networkMapper.test.ts src/engine/receiptFormatter.test.ts src/db/repository.test.ts src/db/backupFormat.test.ts"
   },
   "private": true
 }

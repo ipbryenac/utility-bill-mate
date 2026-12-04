@@ -107,7 +107,7 @@ export function BackupScreen({
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Demo Presets</Text>
         <Text style={styles.cardDesc}>
-          Reset the app back to the sample Main Residence (Nov 2024 Sir Dan & Prince + Water
+          Reset the app back to the sample Main Residence (Nov 2026 Sir Dan & Prince + Water
           Minimum) and Other Building templates.
         </Text>
         <TouchableOpacity

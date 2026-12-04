@@ -134,7 +134,12 @@ export function BuildingsScreen({
   const editingUnit = workspace?.units.find((u) => u.id === editingUnitId) ?? null;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardDismissMode="on-drag"
+      keyboardShouldPersistTaps="handled"
+    >
       {/* Buildings strip */}
       <View style={styles.topRow}>
         <Text style={styles.pageTitle}>Buildings & Meters</Text>
@@ -192,9 +197,9 @@ export function BuildingsScreen({
               ) : null}
             </View>
 
-            {/* Default Water Deduction Setting */}
+            {/* Default Water Deduction & Minimum Settings */}
             <View style={styles.settingRow}>
-              <Text style={styles.settingLabel}>Default Water Deduction / Min (₱):</Text>
+              <Text style={styles.settingLabel}>Default Water Landlady Share (₱):</Text>
               <TextInput
                 style={styles.smallInput}
                 keyboardType="decimal-pad"
@@ -204,6 +209,21 @@ export function BuildingsScreen({
                   onUpdateSettings({
                     ...workspace.settings.water,
                     defaultLandlordDeduction: val,
+                  });
+                }}
+              />
+            </View>
+            <View style={styles.settingRow}>
+              <Text style={styles.settingLabel}>Default Water Minimum Charge (₱):</Text>
+              <TextInput
+                style={styles.smallInput}
+                keyboardType="decimal-pad"
+                value={String(workspace.settings.water.defaultWaterMinimum)}
+                onChangeText={(txt) => {
+                  const val = Number(txt) || 0;
+                  onUpdateSettings({
+                    ...workspace.settings.water,
+                    defaultWaterMinimum: val,
                   });
                 }}
               />

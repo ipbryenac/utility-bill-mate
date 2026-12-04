@@ -1,12 +1,13 @@
+/// <reference types="node" />
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateBillingCycle } from './billingEngine.ts';
 
 describe('calculateBillingCycle', () => {
-  it('matches Nov 2024 handwritten electric bill for Sir Dan & Prince', () => {
+  it('matches Nov 2026 handwritten electric bill for Sir Dan & Prince', () => {
     const result = calculateBillingCycle({
       utilityType: 'electric',
-      billingMonth: '2024-11',
+      billingMonth: '2026-11',
       mainBillAmount: 3291.77,
       mainTotalUsage: 222,
       landlordDeductionAmount: 0,
@@ -40,8 +41,9 @@ describe('calculateBillingCycle', () => {
     assert.equal(result.effectiveRate, 14.8277);
     const prince = result.unitBills.find((b) => b.unitId === 'prince');
     const sirDan = result.unitBills.find((b) => b.unitId === 'sir-dan');
-    assert.ok(prince);
-    assert.ok(sirDan);
+    if (!prince || !sirDan) {
+      assert.fail('Expected prince and sir-dan unit bills');
+    }
     assert.equal(prince.totalUsage, 34);
     assert.equal(Number(prince.amountExact.toFixed(4)), 504.1418);
     assert.equal(prince.amountRounded, 504.14);
@@ -124,6 +126,8 @@ describe('calculateBillingCycle', () => {
 
     assert.equal(sirDan.totalUsage, 180);
     assert.equal(sirDan.amountRounded, 2700);
+    assert.equal(result.zoneSummaries[0].explicitChildUsage, 105);
+    assert.equal(result.zoneSummaries[0].remainderUsage, 15);
     assert.equal(result.totalTenantBillAmount, 4500);
     assert.equal(result.reconciliationVariance, 0);
   });
@@ -298,5 +302,129 @@ describe('calculateBillingCycle', () => {
     assert.equal(result.unitBills.find((b) => b.unitId === 'r2')!.amountRounded, 1080);
     assert.equal(result.vacantOrLandlordUsage, 2);
     assert.equal(result.vacantOrLandlordAmount, 40);
+  });
+
+  it('matches Nov 2026 handwritten water bill (gross rate 490/24, minimum 175, share 100) and scales when Unit B occupies', () => {
+    const baseInput = {
+      utilityType: 'water' as const,
+      billingMonth: '2026-11',
+      mainBillAmount: 490,
+      mainTotalUsage: 24,
+      landlordDeductionAmount: 100,
+      waterMinimumCharge: 175,
+      rateMode: 'derived_from_gross_bill' as const,
+      ratePrecision: 'truncate_4' as const,
+      rootRemainderRule: 'landlord_absorbs' as const,
+    };
+
+    const sirDanNode = {
+      kind: 'unit' as const,
+      id: 'sir-dan',
+      name: 'Bottom Floor',
+      tenantName: 'Sir Dan',
+      occupancyStatus: 'occupied' as const,
+      meterMode: 'submetered' as const,
+      previousReading: 137,
+      currentReading: 149,
+      sharesRemainder: false,
+    };
+
+    // Scenario A: Nov 2026 sheet (Sir Dan & Prince only)
+    const novResult = calculateBillingCycle({
+      ...baseInput,
+      nodes: [
+        sirDanNode,
+        {
+          kind: 'zone',
+          id: 'upper-floor-water',
+          name: 'Upper Floor (Absorber)',
+          meterMode: 'absorber',
+          remainderRule: 'split_equal',
+          children: [
+            {
+              kind: 'unit',
+              id: 'prince',
+              name: 'Upper Unit A',
+              tenantName: 'Prince',
+              occupancyStatus: 'occupied',
+              meterMode: 'absorber',
+              sharesRemainder: true,
+            },
+            {
+              kind: 'unit',
+              id: 'neighbor',
+              name: 'Upper Unit B',
+              tenantName: 'Future Neighbor',
+              occupancyStatus: 'vacant',
+              meterMode: 'absorber',
+              sharesRemainder: true,
+            },
+          ],
+        },
+      ],
+    });
+
+    assert.equal(novResult.effectiveRate, 20.4166);
+    const sirDanNov = novResult.unitBills.find((b) => b.unitId === 'sir-dan')!;
+    const princeNov = novResult.unitBills.find((b) => b.unitId === 'prince')!;
+    assert.equal(sirDanNov.totalUsage, 12);
+    assert.equal(sirDanNov.minimumShareAmount, 37.5);
+    assert.equal(Number(sirDanNov.amountExact.toFixed(4)), 282.4992);
+    assert.equal(sirDanNov.amountRounded, 282.5);
+
+    assert.equal(princeNov.totalUsage, 12);
+    assert.equal(princeNov.minimumCreditAmount, 175);
+    assert.equal(princeNov.minimumShareAmount, 37.5);
+    assert.equal(Number(princeNov.amountExact.toFixed(4)), 107.4992);
+    assert.equal(princeNov.amountRounded, 107.5);
+    assert.equal(novResult.totalTenantBillAmount, 390);
+    assert.equal(novResult.reconciliationVariance, 0);
+
+    // Scenario B: Unit B moves in -> remaining ₱75 minimum splits 3 ways (₱25 each), absorber ₱69.9992 splits 2 ways
+    const sharedResult = calculateBillingCycle({
+      ...baseInput,
+      billingMonth: '2026-12',
+      nodes: [
+        sirDanNode,
+        {
+          kind: 'zone',
+          id: 'upper-floor-water',
+          name: 'Upper Floor (Absorber)',
+          meterMode: 'absorber',
+          remainderRule: 'split_equal',
+          children: [
+            {
+              kind: 'unit',
+              id: 'prince',
+              name: 'Upper Unit A',
+              tenantName: 'Prince',
+              occupancyStatus: 'occupied',
+              meterMode: 'absorber',
+              sharesRemainder: true,
+            },
+            {
+              kind: 'unit',
+              id: 'neighbor',
+              name: 'Upper Unit B',
+              tenantName: 'Future Neighbor',
+              occupancyStatus: 'occupied',
+              meterMode: 'absorber',
+              sharesRemainder: true,
+            },
+          ],
+        },
+      ],
+    });
+
+    const sirDanShared = sharedResult.unitBills.find((b) => b.unitId === 'sir-dan')!;
+    const princeShared = sharedResult.unitBills.find((b) => b.unitId === 'prince')!;
+    const neighborShared = sharedResult.unitBills.find((b) => b.unitId === 'neighbor')!;
+    assert.equal(sirDanShared.minimumShareAmount, 25);
+    assert.equal(sirDanShared.amountRounded, 270);
+    assert.equal(princeShared.minimumShareAmount, 25);
+    assert.equal(princeShared.amountRounded, 60);
+    assert.equal(neighborShared.amountRounded, 60);
+    assert.equal(sharedResult.totalTenantBillAmount, 390);
+    assert.equal(sharedResult.reconciliationVariance, 0);
   });
 });

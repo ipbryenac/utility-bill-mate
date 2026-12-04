@@ -1,3 +1,6 @@
+import { buildNov2026WaterSeed } from './seedData.ts';
+import type { SavedBillingCycleRecord, UnitBillSnapshotRecord } from '../types/app.ts';
+
 export type SqlParam = string | number | null;
 
 export interface DatabaseAdapter {
@@ -8,7 +11,76 @@ export interface DatabaseAdapter {
   withTransaction(fn: () => Promise<void>): Promise<void>;
 }
 
-export const LATEST_SCHEMA_VERSION = 1;
+export async function insertSavedCycleAndSnapshotsInTx(
+  db: DatabaseAdapter,
+  c: SavedBillingCycleRecord,
+  snaps: UnitBillSnapshotRecord[]
+): Promise<void> {
+  await db.run(
+    `INSERT INTO billing_cycles (
+      id, building_id, building_name, utility_type, billing_month,
+      main_bill_amount, main_total_usage, landlord_deduction_amount, water_minimum_charge,
+      rate_mode, manual_rate, rate_precision, effective_rate,
+      root_remainder_rule, reconciliation_variance, computed_json, saved_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      c.id,
+      c.buildingId,
+      c.buildingName,
+      c.utilityType,
+      c.billingMonth,
+      c.mainBillAmount,
+      c.mainTotalUsage,
+      c.landlordDeductionAmount,
+      c.waterMinimumCharge ?? 0,
+      c.rateMode,
+      c.manualRate,
+      c.ratePrecision,
+      c.effectiveRate,
+      c.rootRemainderRule,
+      c.reconciliationVariance,
+      JSON.stringify(c.result),
+      c.savedAt,
+    ]
+  );
+  for (const snap of snaps) {
+    await db.run(
+      `INSERT INTO unit_bill_snapshots (
+        id, cycle_id, building_id, utility_type, billing_month,
+        unit_id, unit_name, tenant_name, zone_name, occupancy_status,
+        meter_mode, previous_reading, current_reading, base_usage,
+        remainder_usage, total_usage, effective_rate, amount_due,
+        is_billable, photo_uri, payment_status, paid_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        snap.id,
+        snap.cycleId,
+        snap.buildingId,
+        snap.utilityType,
+        snap.billingMonth,
+        snap.unitId,
+        snap.unitName,
+        snap.tenantName,
+        snap.zoneName,
+        snap.occupancyStatus,
+        snap.meterMode,
+        snap.previousReading,
+        snap.currentReading,
+        snap.baseUsage,
+        snap.remainderUsage,
+        snap.totalUsage,
+        snap.effectiveRate,
+        snap.amountDue,
+        snap.isBillable ? 1 : 0,
+        snap.photoUri,
+        snap.paymentStatus,
+        snap.paidAt,
+      ]
+    );
+  }
+}
+
+export const LATEST_SCHEMA_VERSION = 4;
 
 const MIGRATION_V1_SQL = `
 PRAGMA foreign_keys = ON;
@@ -120,6 +192,125 @@ export async function runMigrations(db: DatabaseAdapter): Promise<void> {
     await db.withTransaction(async () => {
       await db.exec(MIGRATION_V1_SQL);
       await db.exec('PRAGMA user_version = 1;');
+    });
+  }
+
+  if (currentVersion < 2) {
+    await db.withTransaction(async () => {
+      // Purge orphaned child rows left behind when prior transactions ran without foreign_keys = ON
+      await db.exec(`
+        DELETE FROM unit_bill_snapshots
+        WHERE cycle_id NOT IN (SELECT id FROM billing_cycles);
+        DELETE FROM billing_cycles
+        WHERE building_id NOT IN (SELECT id FROM buildings);
+        DELETE FROM unit_utility_configs
+        WHERE unit_id NOT IN (SELECT id FROM units);
+        UPDATE unit_utility_configs
+        SET zone_id = NULL
+        WHERE zone_id IS NOT NULL AND zone_id NOT IN (SELECT id FROM utility_zones);
+        DELETE FROM utility_zones
+        WHERE building_id NOT IN (SELECT id FROM buildings);
+        DELETE FROM units
+        WHERE building_id NOT IN (SELECT id FROM buildings);
+        DELETE FROM building_utility_settings
+        WHERE building_id NOT IN (SELECT id FROM buildings);
+      `);
+      await db.exec('PRAGMA user_version = 2;');
+    });
+  }
+
+  if (currentVersion < 3) {
+    await db.withTransaction(async () => {
+      // Relabel the seeded demo cycle from Nov 2024 to Nov 2026 on existing databases
+      const demoCycle = await db.getFirst<{
+        id: string;
+        building_id: string;
+        utility_type: string;
+        computed_json: string;
+      }>(
+        "SELECT id, building_id, utility_type, computed_json FROM billing_cycles WHERE id = 'cycle-demo-2024-11-electric' AND billing_month = '2024-11'"
+      );
+
+      if (demoCycle) {
+        const collision = await db.getFirst<{ id: string }>(
+          "SELECT id FROM billing_cycles WHERE building_id = ? AND utility_type = ? AND billing_month = '2026-11'",
+          [demoCycle.building_id, demoCycle.utility_type]
+        );
+        if (!collision) {
+          let nextJson = demoCycle.computed_json;
+          try {
+            const parsed = JSON.parse(demoCycle.computed_json) as { billingMonth?: string };
+            if (parsed && typeof parsed === 'object') {
+              parsed.billingMonth = '2026-11';
+              nextJson = JSON.stringify(parsed);
+            }
+          } catch {
+            // Preserve existing JSON if unreadable
+          }
+          await db.run(
+            "UPDATE billing_cycles SET billing_month = '2026-11', saved_at = '2026-11-30T10:00:00.000Z', computed_json = ? WHERE id = ?",
+            [nextJson, demoCycle.id]
+          );
+          await db.run(
+            "UPDATE unit_bill_snapshots SET billing_month = '2026-11', paid_at = CASE WHEN paid_at = '2024-12-01T09:00:00.000Z' THEN '2026-12-01T09:00:00.000Z' ELSE paid_at END WHERE cycle_id = ?",
+            [demoCycle.id]
+          );
+        }
+      }
+      await db.exec('PRAGMA user_version = 3;');
+    });
+  }
+
+  if (currentVersion < 4) {
+    await db.withTransaction(async () => {
+      const settingsCols = await db.getAll<{ name: string }>(
+        'PRAGMA table_info(building_utility_settings);'
+      );
+      if (!settingsCols.some((col) => col.name === 'default_water_minimum')) {
+        await db.exec(
+          'ALTER TABLE building_utility_settings ADD COLUMN default_water_minimum REAL NOT NULL DEFAULT 0;'
+        );
+      }
+
+      const cycleCols = await db.getAll<{ name: string }>(
+        'PRAGMA table_info(billing_cycles);'
+      );
+      if (!cycleCols.some((col) => col.name === 'water_minimum_charge')) {
+        await db.exec(
+          'ALTER TABLE billing_cycles ADD COLUMN water_minimum_charge REAL NOT NULL DEFAULT 0;'
+        );
+      }
+
+      // Upgrade Main Residence Water defaults & seed Nov 2026 Water (137 -> 149) on existing DBs
+      const mainBldg = await db.getFirst<{ id: string }>(
+        "SELECT id FROM buildings WHERE id = 'bldg-main-residence'"
+      );
+      if (mainBldg) {
+        await db.run(
+          `UPDATE building_utility_settings
+           SET rate_mode = 'derived_from_gross_bill',
+               rate_precision = 'truncate_4',
+               default_landlord_deduction = 100,
+               default_water_minimum = 175
+           WHERE building_id = 'bldg-main-residence' AND utility_type = 'water'`
+        );
+
+        await db.run(
+          `UPDATE unit_utility_configs
+           SET last_reading = 149
+           WHERE unit_id = 'unit-main-sirdan' AND utility_type = 'water' AND last_reading IS NULL`
+        );
+
+        const existingNovWater = await db.getFirst<{ id: string }>(
+          "SELECT id FROM billing_cycles WHERE building_id = 'bldg-main-residence' AND utility_type = 'water' AND billing_month = '2026-11'"
+        );
+        if (!existingNovWater) {
+          const { cycle: c, snapshots: snaps } = buildNov2026WaterSeed();
+          await insertSavedCycleAndSnapshotsInTx(db, c, snaps);
+        }
+      }
+
+      await db.exec('PRAGMA user_version = 4;');
     });
   }
 }

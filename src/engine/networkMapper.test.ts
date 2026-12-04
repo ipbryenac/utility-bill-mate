@@ -1,7 +1,13 @@
+/// <reference types="node" />
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateBillingCycle } from './billingEngine.ts';
-import { buildCalculationInput, createDraftFromWorkspace } from './networkMapper.ts';
+import {
+  buildCalculationInput,
+  createDraftForMonth,
+  createDraftFromWorkspace,
+  findPreviousSavedCycle,
+} from './networkMapper.ts';
 import { buildDefaultSeedPayload } from '../db/seedData.ts';
 import type { BuildingWorkspace } from '../types/app.ts';
 
@@ -79,25 +85,103 @@ describe('networkMapper + seed presets', () => {
     assert.equal(calc.unitBills.find((b) => b.unitId === 'unit-main-sirdan')!.amountRounded, 2700);
   });
 
-  it('computes Main Residence Water with Landlady minimum deduction and Sir Dan submetered', () => {
+  it('computes Main Residence Water with gross rate, Water Minimum 175, Landlady Share 100, and Sir Dan submetered', () => {
     const ws = workspaceFromSeed('bldg-main-residence');
-    ws.units[1] = { ...ws.units[1], occupancyStatus: 'occupied', tenantName: 'Marco' };
 
     const draft = createDraftFromWorkspace(ws, 'water', '2026-12');
-    draft.mainBillAmount = '680';
-    draft.mainTotalUsage = '25';
-    draft.landlordDeductionAmount = '180';
+    assert.equal(draft.landlordDeductionAmount, '100');
+    assert.equal(draft.waterMinimumCharge, '175');
+    assert.equal(draft.rateMode, 'derived_from_gross_bill');
+    assert.equal(draft.unitDrafts['unit-main-sirdan'].previousReading, '149');
+
+    draft.mainBillAmount = '490';
+    draft.mainTotalUsage = '24';
     draft.unitDrafts['unit-main-sirdan'] = {
-      previousReading: '120',
-      currentReading: '127',
+      previousReading: '137',
+      currentReading: '149',
       fixedAmount: '',
       photoUri: null,
     };
 
     const calc = calculateBillingCycle(buildCalculationInput(ws, draft));
-    assert.equal(calc.effectiveRate, 20);
-    assert.equal(calc.unitBills.find((b) => b.unitId === 'unit-main-sirdan')!.amountRounded, 140);
-    assert.equal(calc.unitBills.find((b) => b.unitId === 'unit-main-prince')!.amountRounded, 180);
-    assert.equal(calc.unitBills.find((b) => b.unitId === 'unit-main-neighbor')!.amountRounded, 180);
+    assert.equal(calc.effectiveRate, 20.4166);
+    assert.equal(calc.unitBills.find((b) => b.unitId === 'unit-main-sirdan')!.amountRounded, 282.5);
+    assert.equal(calc.unitBills.find((b) => b.unitId === 'unit-main-prince')!.amountRounded, 107.5);
+    assert.equal(calc.unitBills.find((b) => b.unitId === 'unit-main-neighbor')!.isBillableToTenant, false);
+  });
+
+  it('reconstructs saved month draft without resetting totals to zero, and pre-fills next month', () => {
+    const seed = buildDefaultSeedPayload('2026-12-01T00:00:00.000Z');
+    const ws = workspaceFromSeed('bldg-main-residence');
+
+    const savedNov = createDraftForMonth(ws, 'electric', '2026-11', seed.savedCycles);
+    assert.equal(savedNov.mainBillAmount, '3291.77');
+    assert.equal(savedNov.mainTotalUsage, '222');
+    assert.equal(savedNov.unitDrafts['unit-main-prince'].previousReading, '1665');
+    assert.equal(savedNov.unitDrafts['unit-main-prince'].currentReading, '1699');
+
+    const nextDec = createDraftForMonth(ws, 'electric', '2026-12', seed.savedCycles);
+    assert.equal(nextDec.mainBillAmount, '');
+    assert.equal(nextDec.unitDrafts['unit-main-prince'].previousReading, '1699');
+    assert.equal(nextDec.unitDrafts['unit-main-prince'].currentReading, '');
+  });
+
+  it('finds the most recent previous bill for reference values and rolls over readings chronologically', () => {
+    const seed = buildDefaultSeedPayload('2026-12-01T00:00:00.000Z');
+    const ws = workspaceFromSeed('bldg-main-residence');
+    ws.units[1] = { ...ws.units[1], occupancyStatus: 'occupied', tenantName: 'Future Neighbor' };
+
+    const decDraft = createDraftFromWorkspace(ws, 'electric', '2026-12');
+    decDraft.mainBillAmount = '4500';
+    decDraft.mainTotalUsage = '300';
+    decDraft.zoneDrafts['zone-main-elec-upper'].previousReading = '1000';
+    decDraft.zoneDrafts['zone-main-elec-upper'].currentReading = '1120';
+    decDraft.unitDrafts['unit-main-prince'].currentReading = '1739';
+    decDraft.unitDrafts['unit-main-neighbor'].previousReading = '448';
+    decDraft.unitDrafts['unit-main-neighbor'].currentReading = '454';
+    const decResult = calculateBillingCycle(buildCalculationInput(ws, decDraft));
+
+    const decCycle = {
+      id: 'cycle-2026-12',
+      buildingId: ws.building.id,
+      buildingName: ws.building.name,
+      utilityType: 'electric' as const,
+      billingMonth: '2026-12',
+      mainBillAmount: decResult.mainBillAmount,
+      mainTotalUsage: decResult.mainTotalUsage,
+      landlordDeductionAmount: decResult.landlordDeductionAmount,
+      waterMinimumCharge: 0,
+      rateMode: 'derived_from_net_bill' as const,
+      manualRate: null,
+      ratePrecision: 'truncate_4' as const,
+      effectiveRate: decResult.effectiveRate,
+      rootRemainderRule: 'landlord_absorbs' as const,
+      reconciliationVariance: decResult.reconciliationVariance,
+      result: decResult,
+      savedAt: '2026-12-31T00:00:00.000Z',
+    };
+
+    const allCycles = [...seed.savedCycles, decCycle];
+
+    // On Jan 2027, the previous bill reference is Dec 2026 (4500 / 300), not Nov 2026
+    const prevForJan = findPreviousSavedCycle(allCycles, ws.building.id, 'electric', '2027-01');
+    assert.equal(prevForJan?.billingMonth, '2026-12');
+    assert.equal(prevForJan?.mainBillAmount, 4500);
+    assert.equal(prevForJan?.mainTotalUsage, 300);
+
+    // Water has Nov 2026 seeded (490 / 24); Other Building has no saved bills yet -> undefined
+    const prevForWater = findPreviousSavedCycle(allCycles, ws.building.id, 'water', '2027-01');
+    assert.equal(prevForWater?.billingMonth, '2026-11');
+    assert.equal(prevForWater?.mainBillAmount, 490);
+    assert.equal(
+      findPreviousSavedCycle(allCycles, 'bldg-other-units', 'electric', '2027-01'),
+      undefined
+    );
+
+    // On Jan 2027, previous readings come chronologically from Dec 2026
+    const janDraft = createDraftForMonth(ws, 'electric', '2027-01', allCycles);
+    assert.equal(janDraft.unitDrafts['unit-main-prince'].previousReading, '1739');
+    assert.equal(janDraft.unitDrafts['unit-main-neighbor'].previousReading, '454');
+    assert.equal(janDraft.zoneDrafts['zone-main-elec-upper'].previousReading, '1120');
   });
 });

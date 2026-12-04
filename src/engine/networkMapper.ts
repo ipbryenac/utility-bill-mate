@@ -8,6 +8,7 @@ import type {
   BillingCycleDraft,
   BuildingWorkspace,
   MeterDraftEntry,
+  SavedBillingCycleRecord,
   UnitUtilityConfigRecord,
   UtilityZoneRecord,
 } from '../types/app.ts';
@@ -58,10 +59,132 @@ export function createDraftFromWorkspace(
     mainTotalUsage: '',
     landlordDeductionAmount:
       settings.defaultLandlordDeduction > 0 ? String(settings.defaultLandlordDeduction) : '0',
+    waterMinimumCharge:
+      settings.defaultWaterMinimum > 0 ? String(settings.defaultWaterMinimum) : '0',
     rateMode: settings.rateMode,
     manualRate: '',
     ratePrecision: settings.ratePrecision,
     rootRemainderRule: settings.rootRemainderRule,
+    zoneDrafts,
+    unitDrafts,
+  };
+}
+
+export function findSavedCycle(
+  savedCycles: SavedBillingCycleRecord[],
+  buildingId: string,
+  utilityType: 'electric' | 'water',
+  billingMonth: string
+): SavedBillingCycleRecord | undefined {
+  return savedCycles.find(
+    (c) =>
+      c.buildingId === buildingId &&
+      c.utilityType === utilityType &&
+      c.billingMonth === billingMonth
+  );
+}
+
+export function findPreviousSavedCycle(
+  savedCycles: SavedBillingCycleRecord[],
+  buildingId: string,
+  utilityType: 'electric' | 'water',
+  billingMonth: string
+): SavedBillingCycleRecord | undefined {
+  return savedCycles
+    .filter(
+      (c) =>
+        c.buildingId === buildingId &&
+        c.utilityType === utilityType &&
+        c.billingMonth < billingMonth
+    )
+    .sort((a, b) => b.billingMonth.localeCompare(a.billingMonth))[0];
+}
+
+export function createDraftForMonth(
+  workspace: BuildingWorkspace,
+  utilityType: 'electric' | 'water',
+  billingMonth: string,
+  savedCycles: SavedBillingCycleRecord[]
+): BillingCycleDraft {
+  const base = createDraftFromWorkspace(workspace, utilityType, billingMonth);
+  const saved = findSavedCycle(
+    savedCycles,
+    workspace.building.id,
+    utilityType,
+    billingMonth
+  );
+  if (!saved) {
+    const previous = findPreviousSavedCycle(
+      savedCycles,
+      workspace.building.id,
+      utilityType,
+      billingMonth
+    );
+    if (!previous) {
+      return base;
+    }
+
+    const zoneDrafts: Record<string, MeterDraftEntry> = { ...base.zoneDrafts };
+    for (const zs of previous.result.zoneSummaries) {
+      if (!zoneDrafts[zs.zoneId] || zs.currentReading === null) continue;
+      zoneDrafts[zs.zoneId] = {
+        ...zoneDrafts[zs.zoneId],
+        previousReading: String(zs.currentReading),
+      };
+    }
+
+    const unitDrafts: Record<string, MeterDraftEntry> = { ...base.unitDrafts };
+    for (const line of previous.result.unitBills) {
+      if (!unitDrafts[line.unitId] || line.currentReading === null) continue;
+      unitDrafts[line.unitId] = {
+        ...unitDrafts[line.unitId],
+        previousReading: String(line.currentReading),
+      };
+    }
+
+    return {
+      ...base,
+      zoneDrafts,
+      unitDrafts,
+    };
+  }
+
+  const zoneDrafts: Record<string, MeterDraftEntry> = { ...base.zoneDrafts };
+  for (const zs of saved.result.zoneSummaries) {
+    if (!zoneDrafts[zs.zoneId]) continue;
+    zoneDrafts[zs.zoneId] = {
+      ...zoneDrafts[zs.zoneId],
+      previousReading: zs.previousReading !== null ? String(zs.previousReading) : '',
+      currentReading: zs.currentReading !== null ? String(zs.currentReading) : '',
+      photoUri: zs.photoUri ?? zoneDrafts[zs.zoneId].photoUri,
+    };
+  }
+
+  const unitDrafts: Record<string, MeterDraftEntry> = { ...base.unitDrafts };
+  for (const line of saved.result.unitBills) {
+    if (!unitDrafts[line.unitId]) continue;
+    unitDrafts[line.unitId] = {
+      ...unitDrafts[line.unitId],
+      previousReading: line.previousReading !== null ? String(line.previousReading) : '',
+      currentReading: line.currentReading !== null ? String(line.currentReading) : '',
+      fixedAmount:
+        line.meterMode === 'fixed_amount'
+          ? String(line.amountRounded)
+          : unitDrafts[line.unitId].fixedAmount,
+      photoUri: line.photoUri ?? unitDrafts[line.unitId].photoUri,
+    };
+  }
+
+  return {
+    ...base,
+    mainBillAmount: String(saved.mainBillAmount),
+    mainTotalUsage: String(saved.mainTotalUsage),
+    landlordDeductionAmount: String(saved.landlordDeductionAmount),
+    waterMinimumCharge: String(saved.waterMinimumCharge ?? 0),
+    rateMode: saved.rateMode,
+    manualRate: saved.manualRate !== null ? String(saved.manualRate) : '',
+    ratePrecision: saved.ratePrecision,
+    rootRemainderRule: saved.rootRemainderRule,
     zoneDrafts,
     unitDrafts,
   };
@@ -135,6 +258,7 @@ export function buildCalculationInput(
     mainBillAmount: parseOptionalNumber(draft.mainBillAmount) ?? 0,
     mainTotalUsage: parseOptionalNumber(draft.mainTotalUsage) ?? 0,
     landlordDeductionAmount: parseOptionalNumber(draft.landlordDeductionAmount) ?? 0,
+    waterMinimumCharge: parseOptionalNumber(draft.waterMinimumCharge) ?? 0,
     rateMode: draft.rateMode,
     manualRate: parseOptionalNumber(draft.manualRate),
     ratePrecision: draft.ratePrecision,

@@ -1,6 +1,7 @@
 export type UtilityType = 'electric' | 'water';
 
 export type RateMode =
+  | 'derived_from_gross_bill'
   | 'derived_from_net_bill'
   | 'derived_from_billed_usage'
   | 'manual_rate';
@@ -56,6 +57,7 @@ export interface BillingCalculationInput {
   mainBillAmount: number;
   mainTotalUsage: number;
   landlordDeductionAmount?: number;
+  waterMinimumCharge?: number;
   rateMode: RateMode;
   manualRate?: number | null;
   ratePrecision?: RatePrecision;
@@ -77,6 +79,8 @@ export interface UnitBillLine {
   remainderUsage: number;
   totalUsage: number;
   effectiveRate: number;
+  minimumCreditAmount?: number;
+  minimumShareAmount?: number;
   amountExact: number;
   amountRounded: number;
   isBillableToTenant: boolean;
@@ -103,6 +107,7 @@ export interface BillingCalculationResult {
   unitLabel: 'kWh' | 'm³';
   mainBillAmount: number;
   landlordDeductionAmount: number;
+  waterMinimumCharge?: number;
   fixedUnitTotalAmount: number;
   netVariableBillAmount: number;
   mainTotalUsage: number;
