@@ -38,8 +38,8 @@ export function BackupScreen({
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Storage & Backups</Text>
       <Text style={styles.subtitle}>
-        Everything is stored offline on this phone (SQLite + compressed JPEG meter photos) with zero
-        cloud fees.
+        All your buildings, bills, meter readings, and photos are saved safely on this phone. Nothing
+        goes to the internet, and there are no monthly fees.
       </Text>
 
       <View style={styles.statsCard}>
@@ -60,37 +60,36 @@ export function BackupScreen({
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>1-Tap Backup & Restore</Text>
+        <Text style={styles.cardTitle}>Save a Backup Copy</Text>
         <Text style={styles.cardDesc}>
-          Save a single JSON backup file to Google Drive, Files, or Messenger. It embeds your
-          buildings, meter history, payment records, and meter photos so you can move everything to a
-          new phone. Larger photo libraries make the file bigger.
+          Make one file with all your buildings, bills, meter readings, and photos. Send it to yourself
+          (Messenger, email, or save to your phone files) so nothing is lost if you get a new phone.
         </Text>
 
         <TouchableOpacity
           style={styles.primaryBtn}
           onPress={onExportBackup}
           accessibilityRole="button"
-          accessibilityLabel="Export backup file including meter photos"
+          accessibilityLabel="Create a backup file including meter photos"
         >
-          <Text style={styles.primaryBtnText}>Export Backup File (.json)</Text>
+          <Text style={styles.primaryBtnText}>Create Backup File</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.secondaryBtn}
           onPress={onRestoreBackup}
           accessibilityRole="button"
-          accessibilityLabel="Restore from backup file"
+          accessibilityLabel="Restore from a backup file"
         >
-          <Text style={styles.secondaryBtnText}>Restore From Backup File</Text>
+          <Text style={styles.secondaryBtnText}>Restore From a Backup File</Text>
         </TouchableOpacity>
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Photo Storage Maintenance</Text>
+        <Text style={styles.cardTitle}>Free Up Photo Space</Text>
         <Text style={styles.cardDesc}>
-          Numbers and receipts stay forever. If you want to free up space later, prune meter photos
-          older than 12 months.
+          Bill amounts and meter readings are kept forever. Meter photos take up space on your phone.
+          Remove photos older than 12 months to make room. Your bills and readings will stay intact.
         </Text>
         <TouchableOpacity
           style={styles.secondaryBtn}
@@ -118,10 +117,10 @@ export function BackupScreen({
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Default Data</Text>
+        <Text style={styles.cardTitle}>Reset to Sample Data</Text>
         <Text style={styles.cardDesc}>
-          Restore the built-in starting data: Main Residence (Nov 2026 Sir Dan & Prince + Water
-          Minimum) and Other Building templates. This is the same data a fresh install starts with.
+          Bring back the practice data that came with the app. This replaces your current buildings and
+          bills, so only use this if you want to start over or try things out safely.
         </Text>
         <TouchableOpacity
           style={styles.dangerBtn}
@@ -138,7 +137,7 @@ export function BackupScreen({
             )
           }
         >
-          <Text style={styles.dangerBtnText}>Restore Default Data</Text>
+          <Text style={styles.dangerBtnText}>Restore Sample Data</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
