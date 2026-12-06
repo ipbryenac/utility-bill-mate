@@ -35,17 +35,17 @@ npm start
 
 ## Build an Installable Android `.apk` (No Play Store Needed)
 
-1. Install EAS CLI if needed and log in:
+1. Log in with EAS CLI (run via `npx` to avoid a global install):
    ```bash
-   npm install -g eas-cli
-   eas login
+   npx eas-cli@latest login
    ```
 2. Build the preview `.apk` (configured in `eas.json`):
    ```bash
-   eas build --platform android --profile preview
+   npx eas-cli@latest build --platform android --profile preview
    ```
 3. Open the download link / QR code on the Android phone and install the `.apk`.
-4. For future JS/UI updates via Expo Updates (after running `eas init` / `eas update:configure`):
+4. For future JS/UI updates via Expo Updates (already configured):
    ```bash
-   eas update --channel preview --message "Update billing rules"
+   npx eas-cli@latest update --channel preview --message "Update billing rules"
    ```
+5. Production builds auto-increment `versionCode` / `buildNumber` in `app.json`; commit those changes after each production build.
