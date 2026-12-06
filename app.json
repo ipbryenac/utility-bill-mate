@@ -53,6 +53,9 @@
         "projectId": "0dece982-e33b-4783-9b1f-7eb9fa8e2744"
       }
     },
-    "owner": "ipbryenac"
+    "owner": "ipbryenac",
+    "updates": {
+      "url": "https://u.expo.dev/0dece982-e33b-4783-9b1f-7eb9fa8e2744"
+    }
   }
 }
