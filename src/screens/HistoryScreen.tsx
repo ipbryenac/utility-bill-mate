@@ -192,6 +192,11 @@ export function HistoryScreen({
               (isElectric ? styles.utilityDropdownHeaderElec : styles.utilityDropdownHeaderWater),
           ]}
           onPress={toggleSection}
+          accessibilityRole="button"
+          accessibilityLabel={`${isElectric ? 'Electric' : 'Water'} bills, ${
+            sectionCycles.length
+          } saved months`}
+          accessibilityState={{ expanded: isExpanded }}
         >
           <View style={{ flex: 1 }}>
             <View style={styles.utilityTitleRow}>
@@ -265,6 +270,14 @@ export function HistoryScreen({
                       animateLayout();
                       setExpandedCycleId(isEnlarged ? null : cycle.id);
                     }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${formatMonthLabel(cycle.billingMonth)}, ${
+                      cycle.buildingName
+                    }, ${cycleUnpaidCount} unpaid`}
+                    accessibilityHint={
+                      isEnlarged ? 'Collapses tenant bills' : 'Expands tenant bills'
+                    }
+                    accessibilityState={{ expanded: isEnlarged }}
                   >
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.cycleTitle, isEnlarged && styles.enlargedTitle]}>
@@ -324,6 +337,10 @@ export function HistoryScreen({
                                 <TouchableOpacity
                                   style={styles.photoTag}
                                   onPress={() => setViewingPhoto(resolvedPhoto)}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`View meter photo for ${
+                                    snap.tenantName || snap.unitName
+                                  }`}
                                 >
                                   <Image source={{ uri: resolvedPhoto }} style={styles.miniThumb} />
                                   <Text style={styles.photoTagText}>View Meter Photo</Text>
@@ -340,6 +357,12 @@ export function HistoryScreen({
                                 onPress={() =>
                                   onTogglePayment(snap.id, isPaid ? 'unpaid' : 'paid')
                                 }
+                                accessibilityRole="button"
+                                accessibilityLabel={`${
+                                  snap.tenantName || snap.unitName
+                                } is ${isPaid ? 'paid' : 'unpaid'}. Mark as ${
+                                  isPaid ? 'unpaid' : 'paid'
+                                }`}
                               >
                                 {isPaid ? (
                                   <>
@@ -371,6 +394,10 @@ export function HistoryScreen({
                                       ),
                                     })
                                   }
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Share receipt for ${
+                                    snap.tenantName || snap.unitName
+                                  }`}
                                 >
                                   <Text style={styles.shareLink}>Share</Text>
                                 </TouchableOpacity>
@@ -387,6 +414,8 @@ export function HistoryScreen({
                             setExpandedCycleId(null);
                           }}
                           style={styles.minimizeBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Minimize month details"
                         >
                           <ChevronUp size={13} color={COLORS.textSecondary} strokeWidth={2.6} />
                           <Text style={styles.minimizeBtnText}>Minimize</Text>
@@ -402,6 +431,10 @@ export function HistoryScreen({
                               },
                             ])
                           }
+                          accessibilityRole="button"
+                          accessibilityLabel={`Delete saved bill for ${formatMonthLabel(
+                            cycle.billingMonth
+                          )}`}
                         >
                           <Text style={styles.deleteText}>Delete Month</Text>
                         </TouchableOpacity>
@@ -437,6 +470,11 @@ export function HistoryScreen({
               setWaterExpanded(false);
               setExpandedCycleId(null);
             }}
+            accessibilityRole="button"
+            accessibilityLabel={`Show electric unpaid balance ${formatPeso(
+              unpaidTotals.electric
+            )}`}
+            accessibilityState={{ selected: focusedUtility === 'electric' }}
           >
             <View style={styles.bannerBreakContent}>
               <Zap size={12} color={COLORS.white} strokeWidth={2.5} />
@@ -456,6 +494,9 @@ export function HistoryScreen({
               setWaterExpanded(true);
               setExpandedCycleId(null);
             }}
+            accessibilityRole="button"
+            accessibilityLabel={`Show water unpaid balance ${formatPeso(unpaidTotals.water)}`}
+            accessibilityState={{ selected: focusedUtility === 'water' }}
           >
             <View style={styles.bannerBreakContent}>
               <Droplets size={12} color={COLORS.white} strokeWidth={2.5} />
@@ -470,6 +511,9 @@ export function HistoryScreen({
         <TouchableOpacity
           style={[styles.chip, filterBuildingId === 'all' && styles.chipActive]}
           onPress={() => setFilterBuildingId('all')}
+          accessibilityRole="tab"
+          accessibilityLabel="All buildings"
+          accessibilityState={{ selected: filterBuildingId === 'all' }}
         >
           <Text style={[styles.chipText, filterBuildingId === 'all' && styles.chipTextActive]}>
             All Buildings
@@ -480,6 +524,9 @@ export function HistoryScreen({
             key={ws.building.id}
             style={[styles.chip, filterBuildingId === ws.building.id && styles.chipActive]}
             onPress={() => setFilterBuildingId(ws.building.id)}
+            accessibilityRole="tab"
+            accessibilityLabel={ws.building.name}
+            accessibilityState={{ selected: filterBuildingId === ws.building.id }}
           >
             <Text
               style={[
@@ -501,6 +548,9 @@ export function HistoryScreen({
             animateLayout();
             setViewMode('cycles');
           }}
+          accessibilityRole="tab"
+          accessibilityLabel="By utility bill"
+          accessibilityState={{ selected: viewMode === 'cycles' }}
         >
           <Text style={[styles.modeTabText, viewMode === 'cycles' && styles.modeTabTextActive]}>
             By Utility Bill
@@ -512,6 +562,9 @@ export function HistoryScreen({
             animateLayout();
             setViewMode('combined');
           }}
+          accessibilityRole="tab"
+          accessibilityLabel="Combined tenant statements"
+          accessibilityState={{ selected: viewMode === 'combined' }}
         >
           <Text style={[styles.modeTabText, viewMode === 'combined' && styles.modeTabTextActive]}>
             Combined Tenant Statements
@@ -548,6 +601,14 @@ export function HistoryScreen({
                   animateLayout();
                   setExpandedCombinedKey(isEnlarged ? null : item.key);
                 }}
+                accessibilityRole="button"
+                accessibilityLabel={`${
+                  item.tenantName || item.unitName
+                }, ${formatMonthLabel(item.billingMonth)}, total ${formatPeso(total)}`}
+                accessibilityHint={
+                  isEnlarged ? 'Collapses combined statement' : 'Expands combined statement'
+                }
+                accessibilityState={{ expanded: isEnlarged }}
               >
                 <View style={{ flex: 1 }}>
                   <Text style={styles.cycleTitle}>
@@ -609,6 +670,10 @@ export function HistoryScreen({
                         }),
                       })
                     }
+                    accessibilityRole="button"
+                    accessibilityLabel={`Preview and share combined statement for ${
+                      item.tenantName || item.unitName
+                    }`}
                   >
                     <Text style={styles.shareCombinedText}>Preview & Share Combined Statement</Text>
                   </TouchableOpacity>

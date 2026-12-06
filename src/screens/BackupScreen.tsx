@@ -94,6 +94,8 @@ export function BackupScreen({
         </Text>
         <TouchableOpacity
           style={styles.secondaryBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Delete meter photos older than 12 months"
           onPress={() =>
             Alert.alert(
               'Clean Up Old Photos',

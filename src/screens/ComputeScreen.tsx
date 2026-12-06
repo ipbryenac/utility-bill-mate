@@ -329,7 +329,12 @@ export function ComputeScreen({
     return (
       <View style={styles.emptyBox}>
         <Text style={styles.emptyTitle}>No buildings yet</Text>
-        <TouchableOpacity style={styles.primaryBtn} onPress={onGoToBuildings}>
+        <TouchableOpacity
+          style={styles.primaryBtn}
+          onPress={onGoToBuildings}
+          accessibilityRole="button"
+          accessibilityLabel="Add your first building"
+        >
           <Text style={styles.primaryBtnText}>Add Your First Building</Text>
         </TouchableOpacity>
       </View>
@@ -428,6 +433,9 @@ export function ComputeScreen({
                 key={ws.building.id}
                 style={[styles.buildingChip, active && styles.buildingChipActive]}
                 onPress={() => onSelectBuilding(ws.building.id)}
+                accessibilityRole="tab"
+                accessibilityLabel={ws.building.name}
+                accessibilityState={{ selected: active }}
               >
                 <Text
                   style={[styles.buildingChipText, active && styles.buildingChipTextActive]}
@@ -440,7 +448,23 @@ export function ComputeScreen({
         </ScrollView>
 
         <View style={styles.periodUtilityBar}>
-          <View style={styles.monthCompact} {...panResponder.panHandlers}>
+          <View
+            style={styles.monthCompact}
+            {...panResponder.panHandlers}
+            accessible
+            accessibilityRole="adjustable"
+            accessibilityLabel={`Billing month ${formatMonthLabel(draft.billingMonth)}`}
+            accessibilityHint="Swipe left or right, or use increase and decrease, to change month"
+            accessibilityValue={{ text: formatMonthLabel(draft.billingMonth) }}
+            accessibilityActions={[
+              { name: 'increment', label: 'Next month' },
+              { name: 'decrement', label: 'Previous month' },
+            ]}
+            onAccessibilityAction={(event) => {
+              const delta = event.nativeEvent.actionName === 'increment' ? 1 : -1;
+              commitSwipeRef.current(delta, pageWidthRef.current || 1);
+            }}
+          >
             {swipePreviewMonth ? (
               <ArrowLeftRight size={14} color={COLORS.primary} strokeWidth={2.4} />
             ) : (
@@ -455,6 +479,9 @@ export function ComputeScreen({
             <TouchableOpacity
               style={[styles.utilBtn, isElectric && styles.utilBtnElectric]}
               onPress={() => onSelectUtility('electric')}
+              accessibilityRole="tab"
+              accessibilityLabel="Electric utility"
+              accessibilityState={{ selected: isElectric }}
             >
               <Zap
                 size={14}
@@ -468,6 +495,9 @@ export function ComputeScreen({
             <TouchableOpacity
               style={[styles.utilBtn, !isElectric && styles.utilBtnWater]}
               onPress={() => onSelectUtility('water')}
+              accessibilityRole="tab"
+              accessibilityLabel="Water utility"
+              accessibilityState={{ selected: !isElectric }}
             >
               <Droplets
                 size={14}
@@ -497,6 +527,9 @@ export function ComputeScreen({
                   animateLayout(180);
                   setStep(key);
                 }}
+                accessibilityRole="tab"
+                accessibilityLabel={label}
+                accessibilityState={{ selected: active }}
               >
                 <Text style={[styles.stepPillText, active && styles.stepPillTextActive]}>
                   {label}
@@ -516,6 +549,8 @@ export function ComputeScreen({
       >
         <Animated.View
           pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
           style={[
             styles.previewPane,
             {
@@ -549,6 +584,8 @@ export function ComputeScreen({
 
         <Animated.View
           pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
           style={[
             styles.previewPane,
             {
@@ -645,6 +682,7 @@ export function ComputeScreen({
                     placeholderTextColor={COLORS.textMuted}
                     value={draft.mainBillAmount}
                     onChangeText={(val) => onPatchDraft({ mainBillAmount: val })}
+                    accessibilityLabel="Total building bill in pesos"
                   />
 
                   <Text style={[styles.fieldLabel, { marginTop: SPACING.md }]}>
@@ -657,6 +695,7 @@ export function ComputeScreen({
                     placeholderTextColor={COLORS.textMuted}
                     value={draft.mainTotalUsage}
                     onChangeText={(val) => onPatchDraft({ mainTotalUsage: val })}
+                    accessibilityLabel={`Total building usage in ${result.unitLabel}`}
                   />
 
                   {showDeductionField ? (
@@ -675,6 +714,7 @@ export function ComputeScreen({
                         placeholderTextColor={COLORS.textMuted}
                         value={draft.landlordDeductionAmount}
                         onChangeText={(val) => onPatchDraft({ landlordDeductionAmount: val })}
+                        accessibilityLabel="Landlady share or deduction in pesos"
                       />
                     </View>
                   ) : null}
@@ -691,6 +731,7 @@ export function ComputeScreen({
                         placeholderTextColor={COLORS.textMuted}
                         value={draft.waterMinimumCharge}
                         onChangeText={(val) => onPatchDraft({ waterMinimumCharge: val })}
+                        accessibilityLabel="Water minimum charge in pesos"
                       />
                     </View>
                   ) : null}
@@ -707,6 +748,7 @@ export function ComputeScreen({
                         placeholderTextColor={COLORS.textMuted}
                         value={draft.manualRate}
                         onChangeText={(val) => onPatchDraft({ manualRate: val })}
+                        accessibilityLabel={`Manual rate in pesos per ${result.unitLabel}`}
                       />
                     </View>
                   ) : null}
@@ -737,6 +779,9 @@ export function ComputeScreen({
                       animateLayout();
                       setShowAdvancedRate((v) => !v);
                     }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Rate, deduction, and remainder options"
+                    accessibilityState={{ expanded: showAdvancedRate }}
                   >
                     <Text style={styles.advancedToggleText}>
                       Rate, Deduction & Remainder Options
@@ -767,6 +812,9 @@ export function ComputeScreen({
                               draft.rateMode === mode && styles.optionPillActive,
                             ]}
                             onPress={() => onPatchDraft({ rateMode: mode })}
+                            accessibilityRole="radio"
+                            accessibilityLabel={label}
+                            accessibilityState={{ selected: draft.rateMode === mode }}
                           >
                             <Text
                               style={[
@@ -801,6 +849,9 @@ export function ComputeScreen({
                               draft.ratePrecision === precision && styles.optionPillActive,
                             ]}
                             onPress={() => onPatchDraft({ ratePrecision: precision })}
+                            accessibilityRole="radio"
+                            accessibilityLabel={label}
+                            accessibilityState={{ selected: draft.ratePrecision === precision }}
                           >
                             <Text
                               style={[
@@ -830,6 +881,9 @@ export function ComputeScreen({
                               draft.rootRemainderRule === rule && styles.optionPillActive,
                             ]}
                             onPress={() => onPatchDraft({ rootRemainderRule: rule })}
+                            accessibilityRole="radio"
+                            accessibilityLabel={`${label} remainder rule`}
+                            accessibilityState={{ selected: draft.rootRemainderRule === rule }}
                           >
                             <Text
                               style={[
@@ -846,7 +900,12 @@ export function ComputeScreen({
                   ) : null}
                 </View>
 
-                <TouchableOpacity style={styles.nextBtn} onPress={() => setStep('meters')}>
+                <TouchableOpacity
+                  style={styles.nextBtn}
+                  onPress={() => setStep('meters')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Next, enter meter readings"
+                >
                   <Text style={styles.nextBtnText}>Next: Enter Meter Readings</Text>
                   <ArrowRight size={16} color={COLORS.white} strokeWidth={2.6} />
                 </TouchableOpacity>
@@ -858,7 +917,12 @@ export function ComputeScreen({
               <>
                 <View style={styles.stepHeaderRow}>
                   <Text style={styles.stepHeading}>Meter Readings</Text>
-                  <TouchableOpacity onPress={onGoToBuildings} style={styles.linkRow}>
+                  <TouchableOpacity
+                    onPress={onGoToBuildings}
+                    style={styles.linkRow}
+                    accessibilityRole="button"
+                    accessibilityLabel="Configure rooms"
+                  >
                     <Text style={styles.linkText}>Configure Rooms</Text>
                     <ArrowRight size={13} color={COLORS.primary} strokeWidth={2.6} />
                   </TouchableOpacity>
@@ -995,13 +1059,20 @@ export function ComputeScreen({
                 })}
 
                 <View style={styles.navRow}>
-                  <TouchableOpacity style={styles.backBtn} onPress={() => setStep('bill')}>
+                  <TouchableOpacity
+                    style={styles.backBtn}
+                    onPress={() => setStep('bill')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to main bill"
+                  >
                     <ArrowLeft size={15} color={COLORS.text} strokeWidth={2.6} />
                     <Text style={styles.backBtnText}>Main Bill</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.nextBtn, { flex: 1.5 }]}
                     onPress={() => setStep('summary')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next, view bills"
                   >
                     <Text style={styles.nextBtnText}>Next: View Bills</Text>
                     <ArrowRight size={16} color={COLORS.white} strokeWidth={2.6} />
@@ -1062,12 +1133,20 @@ export function ComputeScreen({
                         <TouchableOpacity
                           style={styles.billActionBtn}
                           onPress={() => handleCopyLine(line)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Copy bill text for ${
+                            line.tenantName || line.unitName
+                          }`}
                         >
                           <Text style={styles.billActionText}>Copy Text</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={[styles.billActionBtn, styles.billActionBtnPrimary]}
                           onPress={() => handlePreviewLine(line)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Preview and share bill for ${
+                            line.tenantName || line.unitName
+                          }`}
                         >
                           <Text style={styles.billActionTextPrimary}>Preview & Share</Text>
                         </TouchableOpacity>
@@ -1121,7 +1200,12 @@ export function ComputeScreen({
                 </View>
 
                 <View style={styles.navRow}>
-                  <TouchableOpacity style={styles.backBtn} onPress={() => setStep('meters')}>
+                  <TouchableOpacity
+                    style={styles.backBtn}
+                    onPress={() => setStep('meters')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to meter readings"
+                  >
                     <ArrowLeft size={15} color={COLORS.text} strokeWidth={2.6} />
                     <Text style={styles.backBtnText}>Meters</Text>
                   </TouchableOpacity>
@@ -1129,6 +1213,11 @@ export function ComputeScreen({
                     style={[styles.saveBtn, { flex: 1.8 }, saving && styles.saveBtnDisabled]}
                     disabled={saving}
                     onPress={handleSave}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isSavedMonth ? 'Update saved month' : 'Save month and update readings'
+                    }
+                    accessibilityState={{ disabled: saving, busy: saving }}
                   >
                     <Text style={styles.saveBtnText}>
                       {saving
@@ -1146,6 +1235,10 @@ export function ComputeScreen({
                       onChangeMonth(shiftMonth(draft.billingMonth, 1));
                       setStep('bill');
                     }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Start next month, ${formatShortMonth(
+                      shiftMonth(draft.billingMonth, 1)
+                    )}`}
                   >
                     <Text style={styles.nextMonthBtnText}>
                       Start Next Month ({formatShortMonth(shiftMonth(draft.billingMonth, 1))})

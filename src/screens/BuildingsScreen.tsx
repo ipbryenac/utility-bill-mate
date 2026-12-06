@@ -150,7 +150,12 @@ export function BuildingsScreen({
       {/* Buildings strip */}
       <View style={styles.topRow}>
         <Text style={styles.pageTitle}>Buildings & Meters</Text>
-        <TouchableOpacity style={styles.addBtn} onPress={() => setShowAddBuilding(true)}>
+        <TouchableOpacity
+          style={styles.addBtn}
+          onPress={() => setShowAddBuilding(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Add building"
+        >
           <Text style={styles.addBtnText}>+ Building</Text>
         </TouchableOpacity>
       </View>
@@ -167,6 +172,9 @@ export function BuildingsScreen({
                 setExpandedZoneId(null);
                 onSelectBuilding(ws.building.id);
               }}
+              accessibilityRole="tab"
+              accessibilityLabel={ws.building.name}
+              accessibilityState={{ selected: active }}
             >
               <Text style={[styles.chipText, active && styles.chipTextActive]}>
                 {ws.building.name}
@@ -202,6 +210,8 @@ export function BuildingsScreen({
                       ]
                     )
                   }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete building ${workspace.building.name}`}
                 >
                   <Text style={styles.dangerText}>Delete</Text>
                 </TouchableOpacity>
@@ -222,6 +232,7 @@ export function BuildingsScreen({
                     defaultLandlordDeduction: val,
                   });
                 }}
+                accessibilityLabel="Default water landlady share in pesos"
               />
             </View>
             <View style={styles.settingRow}>
@@ -237,6 +248,7 @@ export function BuildingsScreen({
                     defaultWaterMinimum: val,
                   });
                 }}
+                accessibilityLabel="Default water minimum charge in pesos"
               />
             </View>
           </View>
@@ -249,6 +261,9 @@ export function BuildingsScreen({
               setRoomsExpanded((prev) => !prev);
               setExpandedUnitId(null);
             }}
+            accessibilityRole="button"
+            accessibilityLabel={`Rooms and tenants, ${workspace.units.length} total`}
+            accessibilityState={{ expanded: roomsExpanded }}
           >
             <View style={{ flex: 1 }}>
               <Text style={styles.sectionTitle}>
@@ -267,7 +282,12 @@ export function BuildingsScreen({
             <View style={styles.dropdownBody}>
               <View style={styles.dropdownToolbar}>
                 <Text style={styles.toolbarHint}>Tap a room card to enlarge</Text>
-                <TouchableOpacity style={styles.smallAddBtn} onPress={() => setShowAddUnit(true)}>
+                <TouchableOpacity
+                  style={styles.smallAddBtn}
+                  onPress={() => setShowAddUnit(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add room"
+                >
                   <Text style={styles.smallAddText}>+ Add Room</Text>
                 </TouchableOpacity>
               </View>
@@ -292,6 +312,10 @@ export function BuildingsScreen({
                           animateLayout();
                           setExpandedUnitId(isEnlarged ? null : unit.id);
                         }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${unit.name}, ${isOccupied ? 'occupied' : 'vacant'}`}
+                        accessibilityHint={isEnlarged ? 'Collapses room details' : 'Expands room details'}
+                        accessibilityState={{ expanded: isEnlarged }}
                       >
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.unitTitle, isEnlarged && styles.enlargedTitle]}>
@@ -358,6 +382,10 @@ export function BuildingsScreen({
                                 occupancyStatus: isOccupied ? 'vacant' : 'occupied',
                               })
                             }
+                            accessibilityRole="button"
+                            accessibilityLabel={`${unit.name} is ${
+                              isOccupied ? 'occupied' : 'vacant'
+                            }. Switch to ${isOccupied ? 'vacant' : 'occupied'}`}
                           >
                             <Text
                               style={[
@@ -374,12 +402,16 @@ export function BuildingsScreen({
                             <TouchableOpacity
                               style={styles.editBtn}
                               onPress={() => setEditingUnitId(unit.id)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Edit ${unit.name}`}
                             >
                               <Text style={styles.editBtnText}>Edit</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
                               style={styles.addInlineBtn}
                               onPress={() => setShowAddUnit(true)}
+                              accessibilityRole="button"
+                              accessibilityLabel="Add another room"
                             >
                               <Text style={styles.addInlineBtnText}>+ Add</Text>
                             </TouchableOpacity>
@@ -395,6 +427,8 @@ export function BuildingsScreen({
                                   },
                                 ])
                               }
+                              accessibilityRole="button"
+                              accessibilityLabel={`Delete room ${unit.name}`}
                             >
                               <Text style={styles.dangerText}>Delete</Text>
                             </TouchableOpacity>
@@ -416,6 +450,11 @@ export function BuildingsScreen({
               setZonesExpanded((prev) => !prev);
               setExpandedZoneId(null);
             }}
+            accessibilityRole="button"
+            accessibilityLabel={`Floor and meter zones, ${
+              workspace.zones.electric.length + workspace.zones.water.length
+            } total`}
+            accessibilityState={{ expanded: zonesExpanded }}
           >
             <View style={{ flex: 1 }}>
               <Text style={styles.sectionTitle}>
@@ -433,7 +472,12 @@ export function BuildingsScreen({
             <View style={styles.dropdownBody}>
               <View style={styles.dropdownToolbar}>
                 <Text style={styles.toolbarHint}>Tap a zone to enlarge actions</Text>
-                <TouchableOpacity style={styles.smallAddBtn} onPress={() => setShowAddZone(true)}>
+                <TouchableOpacity
+                  style={styles.smallAddBtn}
+                  onPress={() => setShowAddZone(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add meter zone"
+                >
                   <Text style={styles.smallAddText}>+ Add Zone</Text>
                 </TouchableOpacity>
               </View>
@@ -452,6 +496,12 @@ export function BuildingsScreen({
                           animateLayout();
                           setExpandedZoneId(isEnlarged ? null : zone.id);
                         }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${zone.name}, ${utility} zone`}
+                        accessibilityHint={
+                          isEnlarged ? 'Collapses zone actions' : 'Expands zone actions'
+                        }
+                        accessibilityState={{ expanded: isEnlarged }}
                       >
                         <View style={{ flex: 1 }}>
                           <View style={styles.unitTitleRow}>
@@ -482,12 +532,16 @@ export function BuildingsScreen({
                                   zone.meterMode === 'submetered' ? 'absorber' : 'submetered',
                               })
                             }
+                            accessibilityRole="button"
+                            accessibilityLabel={`Switch ${zone.name} meter mode`}
                           >
                             <Text style={styles.smallToggleText}>Switch Mode</Text>
                           </TouchableOpacity>
                           <TouchableOpacity
                             style={styles.addInlineBtn}
                             onPress={() => setShowAddZone(true)}
+                            accessibilityRole="button"
+                            accessibilityLabel="Add meter zone"
                           >
                             <Text style={styles.addInlineBtnText}>+ Add Zone</Text>
                           </TouchableOpacity>
@@ -507,6 +561,8 @@ export function BuildingsScreen({
                                 ]
                               )
                             }
+                            accessibilityRole="button"
+                            accessibilityLabel={`Delete zone ${zone.name}`}
                           >
                             <Text style={styles.dangerText}>Delete</Text>
                           </TouchableOpacity>
@@ -531,18 +587,29 @@ export function BuildingsScreen({
               placeholder="Building Name (e.g. Annex Building)"
               value={newBldgName}
               onChangeText={setNewBldgName}
+              accessibilityLabel="Building name"
             />
             <TextInput
               style={styles.modalInput}
               placeholder="Notes / Address (optional)"
               value={newBldgAddr}
               onChangeText={setNewBldgAddr}
+              accessibilityLabel="Building notes or address, optional"
             />
             <View style={styles.modalBtns}>
-              <TouchableOpacity onPress={() => setShowAddBuilding(false)}>
+              <TouchableOpacity
+                onPress={() => setShowAddBuilding(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel adding building"
+              >
                 <Text style={styles.cancelText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.saveModalBtn} onPress={handleCreateBuilding}>
+              <TouchableOpacity
+                style={styles.saveModalBtn}
+                onPress={handleCreateBuilding}
+                accessibilityRole="button"
+                accessibilityLabel="Create building"
+              >
                 <Text style={styles.saveModalText}>Create</Text>
               </TouchableOpacity>
             </View>
@@ -560,12 +627,14 @@ export function BuildingsScreen({
               placeholder="Room Label (e.g. Room 3)"
               value={newUnitName}
               onChangeText={setNewUnitName}
+              accessibilityLabel="Room label"
             />
             <TextInput
               style={styles.modalInput}
               placeholder="Tenant Name (leave blank if vacant)"
               value={newTenantName}
               onChangeText={setNewTenantName}
+              accessibilityLabel="Tenant name, leave blank if vacant"
             />
             <TextInput
               style={styles.modalInput}
@@ -573,12 +642,22 @@ export function BuildingsScreen({
               keyboardType="decimal-pad"
               value={newUnitRent}
               onChangeText={setNewUnitRent}
+              accessibilityLabel="Monthly rent in pesos, optional"
             />
             <View style={styles.modalBtns}>
-              <TouchableOpacity onPress={() => setShowAddUnit(false)}>
+              <TouchableOpacity
+                onPress={() => setShowAddUnit(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel adding room"
+              >
                 <Text style={styles.cancelText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.saveModalBtn} onPress={handleCreateUnit}>
+              <TouchableOpacity
+                style={styles.saveModalBtn}
+                onPress={handleCreateUnit}
+                accessibilityRole="button"
+                accessibilityLabel="Add room"
+              >
                 <Text style={styles.saveModalText}>Add Room</Text>
               </TouchableOpacity>
             </View>
@@ -597,6 +676,9 @@ export function BuildingsScreen({
                   key={u}
                   style={[styles.pillChoice, newZoneUtility === u && styles.pillChoiceActive]}
                   onPress={() => setNewZoneUtility(u)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={u === 'electric' ? 'Electric zone' : 'Water zone'}
+                  accessibilityState={{ selected: newZoneUtility === u }}
                 >
                   <View style={styles.pillContentRow}>
                     {u === 'electric' ? (
@@ -614,6 +696,7 @@ export function BuildingsScreen({
               placeholder="Zone Name (e.g. 2nd Floor Meter)"
               value={newZoneName}
               onChangeText={setNewZoneName}
+              accessibilityLabel="Zone name"
             />
             <Text style={styles.modalLabel}>Zone Meter Mode</Text>
             <View style={styles.pillRow}>
@@ -622,6 +705,9 @@ export function BuildingsScreen({
                   key={m}
                   style={[styles.pillChoice, newZoneMode === m && styles.pillChoiceActive]}
                   onPress={() => setNewZoneMode(m)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={m === 'submetered' ? 'Has floor meter' : 'Absorber group'}
+                  accessibilityState={{ selected: newZoneMode === m }}
                 >
                   <Text>{m === 'submetered' ? 'Has Floor Meter' : 'Absorber Group'}</Text>
                 </TouchableOpacity>
@@ -640,16 +726,28 @@ export function BuildingsScreen({
                   key={r}
                   style={[styles.pillChoice, newZoneRule === r && styles.pillChoiceActive]}
                   onPress={() => setNewZoneRule(r)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`${label} split`}
+                  accessibilityState={{ selected: newZoneRule === r }}
                 >
                   <Text>{label}</Text>
                 </TouchableOpacity>
               ))}
             </View>
             <View style={styles.modalBtns}>
-              <TouchableOpacity onPress={() => setShowAddZone(false)}>
+              <TouchableOpacity
+                onPress={() => setShowAddZone(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel adding zone"
+              >
                 <Text style={styles.cancelText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.saveModalBtn} onPress={handleCreateZone}>
+              <TouchableOpacity
+                style={styles.saveModalBtn}
+                onPress={handleCreateZone}
+                accessibilityRole="button"
+                accessibilityLabel="Add zone"
+              >
                 <Text style={styles.saveModalText}>Add Zone</Text>
               </TouchableOpacity>
             </View>
@@ -748,7 +846,12 @@ function EditUnitModal({
           <Text style={styles.modalTitle}>Edit {unit.name}</Text>
 
           <Text style={styles.modalLabel}>Room Label</Text>
-          <TextInput style={styles.modalInput} value={name} onChangeText={setName} />
+          <TextInput
+            style={styles.modalInput}
+            value={name}
+            onChangeText={setName}
+            accessibilityLabel="Room label"
+          />
 
           <Text style={styles.modalLabel}>Tenant Name</Text>
           <TextInput
@@ -756,6 +859,7 @@ function EditUnitModal({
             placeholder="Tenant name"
             value={tenantName}
             onChangeText={setTenantName}
+            accessibilityLabel="Tenant name"
           />
 
           <Text style={styles.modalLabel}>Monthly Rent ₱ (optional)</Text>
@@ -765,11 +869,16 @@ function EditUnitModal({
             placeholder="0"
             value={rent}
             onChangeText={setRent}
+            accessibilityLabel="Monthly rent in pesos, optional"
           />
 
           <View style={styles.switchRow}>
             <Text style={styles.modalLabel}>Currently Occupied</Text>
-            <Switch value={occupied} onValueChange={setOccupied} />
+            <Switch
+              value={occupied}
+              onValueChange={setOccupied}
+              accessibilityLabel="Currently occupied"
+            />
           </View>
 
           <View style={styles.subHeaderRow}>
@@ -782,6 +891,9 @@ function EditUnitModal({
                 key={m}
                 style={[styles.pillChoice, elecMode === m && styles.pillChoiceActive]}
                 onPress={() => setElecMode(m)}
+                accessibilityRole="radio"
+                accessibilityLabel={`Electric meter mode ${m.replace('_', ' ')}`}
+                accessibilityState={{ selected: elecMode === m }}
               >
                 <Text style={styles.pillText}>{m}</Text>
               </TouchableOpacity>
@@ -794,6 +906,9 @@ function EditUnitModal({
                 <TouchableOpacity
                   style={[styles.pillChoice, elecZone === null && styles.pillChoiceActive]}
                   onPress={() => setElecZone(null)}
+                  accessibilityRole="radio"
+                  accessibilityLabel="Electric zone, main root meter"
+                  accessibilityState={{ selected: elecZone === null }}
                 >
                   <Text style={styles.pillText}>Main (Root)</Text>
                 </TouchableOpacity>
@@ -802,6 +917,9 @@ function EditUnitModal({
                     key={z.id}
                     style={[styles.pillChoice, elecZone === z.id && styles.pillChoiceActive]}
                     onPress={() => setElecZone(z.id)}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Electric zone ${z.name}`}
+                    accessibilityState={{ selected: elecZone === z.id }}
                   >
                     <Text style={styles.pillText}>{z.name}</Text>
                   </TouchableOpacity>
@@ -811,7 +929,11 @@ function EditUnitModal({
           ) : null}
           <View style={styles.switchRow}>
             <Text style={styles.modalLabel}>Shares Hallway/Zone Remainder</Text>
-            <Switch value={elecShares} onValueChange={setElecShares} />
+            <Switch
+              value={elecShares}
+              onValueChange={setElecShares}
+              accessibilityLabel="Shares hallway or zone remainder, electric"
+            />
           </View>
           {elecMode === 'submetered' ? (
             <>
@@ -822,6 +944,7 @@ function EditUnitModal({
                 placeholder="e.g. 1699"
                 value={elecLast}
                 onChangeText={setElecLast}
+                accessibilityLabel="Last saved electric reading"
               />
             </>
           ) : null}
@@ -836,6 +959,9 @@ function EditUnitModal({
                 key={m}
                 style={[styles.pillChoice, waterMode === m && styles.pillChoiceActive]}
                 onPress={() => setWaterMode(m)}
+                accessibilityRole="radio"
+                accessibilityLabel={`Water meter mode ${m.replace('_', ' ')}`}
+                accessibilityState={{ selected: waterMode === m }}
               >
                 <Text style={styles.pillText}>{m}</Text>
               </TouchableOpacity>
@@ -848,6 +974,9 @@ function EditUnitModal({
                 <TouchableOpacity
                   style={[styles.pillChoice, waterZone === null && styles.pillChoiceActive]}
                   onPress={() => setWaterZone(null)}
+                  accessibilityRole="radio"
+                  accessibilityLabel="Water zone, main root meter"
+                  accessibilityState={{ selected: waterZone === null }}
                 >
                   <Text style={styles.pillText}>Main (Root)</Text>
                 </TouchableOpacity>
@@ -856,6 +985,9 @@ function EditUnitModal({
                     key={z.id}
                     style={[styles.pillChoice, waterZone === z.id && styles.pillChoiceActive]}
                     onPress={() => setWaterZone(z.id)}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Water zone ${z.name}`}
+                    accessibilityState={{ selected: waterZone === z.id }}
                   >
                     <Text style={styles.pillText}>{z.name}</Text>
                   </TouchableOpacity>
@@ -865,7 +997,11 @@ function EditUnitModal({
           ) : null}
           <View style={styles.switchRow}>
             <Text style={styles.modalLabel}>Shares Water Remainder</Text>
-            <Switch value={waterShares} onValueChange={setWaterShares} />
+            <Switch
+              value={waterShares}
+              onValueChange={setWaterShares}
+              accessibilityLabel="Shares water remainder"
+            />
           </View>
           {waterMode === 'submetered' ? (
             <>
@@ -876,15 +1012,25 @@ function EditUnitModal({
                 placeholder="e.g. 120"
                 value={waterLast}
                 onChangeText={setWaterLast}
+                accessibilityLabel="Last saved water reading"
               />
             </>
           ) : null}
 
           <View style={styles.modalBtns}>
-            <TouchableOpacity onPress={onClose}>
+            <TouchableOpacity
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel editing room"
+            >
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.saveModalBtn} onPress={handleSave}>
+            <TouchableOpacity
+              style={styles.saveModalBtn}
+              onPress={handleSave}
+              accessibilityRole="button"
+              accessibilityLabel="Save room changes"
+            >
               <Text style={styles.saveModalText}>Save Changes</Text>
             </TouchableOpacity>
           </View>

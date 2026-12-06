@@ -13,11 +13,23 @@ export function PhotoViewerModal({ uri, onClose }: PhotoViewerModalProps) {
       <View style={styles.backdrop}>
         <View style={styles.header}>
           <Text style={styles.title}>Meter Reading Photo</Text>
-          <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
+          <TouchableOpacity
+            style={styles.closeBtn}
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close photo"
+          >
             <Text style={styles.closeText}>Close</Text>
           </TouchableOpacity>
         </View>
-        {uri ? <Image source={{ uri }} style={styles.fullImage} resizeMode="contain" /> : null}
+        {uri ? (
+          <Image
+            source={{ uri }}
+            style={styles.fullImage}
+            resizeMode="contain"
+            accessibilityLabel="Meter reading photo"
+          />
+        ) : null}
       </View>
     </Modal>
   );

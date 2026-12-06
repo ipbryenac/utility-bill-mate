@@ -520,6 +520,8 @@ export default function App() {
               <TouchableOpacity
                 style={styles.emptyStateButton}
                 onPress={() => setActiveTab("buildings")}
+                accessibilityRole="button"
+                accessibilityLabel="Add your first building"
               >
                 <Text style={styles.emptyStateButtonText}>
                   Add Your First Building
@@ -708,6 +710,9 @@ export default function App() {
                 key={tab}
                 style={[styles.tabBtn, active && styles.tabBtnActive]}
                 onPress={() => setActiveTab(tab)}
+                accessibilityRole="tab"
+                accessibilityLabel={label}
+                accessibilityState={{ selected: active }}
               >
                 <Icon
                   size={19}

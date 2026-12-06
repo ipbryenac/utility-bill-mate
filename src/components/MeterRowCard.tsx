@@ -98,7 +98,17 @@ export function MeterRowCard({
           ) : null}
 
           {showSubmeterInputs ? (
-            <TouchableOpacity style={styles.camBtn} onPress={openPhotoMenu}>
+            <TouchableOpacity
+              style={styles.camBtn}
+              onPress={openPhotoMenu}
+              accessibilityRole="button"
+              accessibilityLabel={
+                photoUriResolved
+                  ? `Manage meter photo for ${title}`
+                  : `Attach meter photo for ${title}`
+              }
+              accessibilityHint="Opens options to take, choose, view, or remove a photo"
+            >
               {photoUriResolved ? (
                 <Image source={{ uri: photoUriResolved }} style={styles.camThumb} />
               ) : (
@@ -120,6 +130,7 @@ export function MeterRowCard({
               placeholderTextColor={COLORS.textMuted}
               value={draft.previousReading}
               onChangeText={(text) => onChangeDraft({ previousReading: text })}
+              accessibilityLabel={`${title} previous meter reading`}
             />
           </View>
           <View style={styles.arrowIcon}>
@@ -134,6 +145,7 @@ export function MeterRowCard({
               placeholderTextColor={COLORS.textMuted}
               value={draft.currentReading}
               onChangeText={(text) => onChangeDraft({ currentReading: text })}
+              accessibilityLabel={`${title} current meter reading`}
             />
           </View>
           <View style={styles.usagePill}>
@@ -167,6 +179,7 @@ export function MeterRowCard({
               placeholderTextColor={COLORS.textMuted}
               value={draft.fixedAmount}
               onChangeText={(text) => onChangeDraft({ fixedAmount: text })}
+              accessibilityLabel={`${title} fixed charge in pesos`}
             />
           </View>
         </View>

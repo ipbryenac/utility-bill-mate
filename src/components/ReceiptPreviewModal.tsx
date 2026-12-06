@@ -41,20 +41,34 @@ export function ReceiptPreviewModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.title}>{title}</Text>
-            <TouchableOpacity onPress={onClose}>
+            <TouchableOpacity
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close receipt preview"
+            >
               <Text style={styles.closeText}>Done</Text>
             </TouchableOpacity>
           </View>
           <ScrollView style={styles.previewBox}>
-            <Text selectable style={styles.monoText}>
+            <Text selectable style={styles.monoText} accessibilityLabel="Receipt message preview">
               {receiptText}
             </Text>
           </ScrollView>
           <View style={styles.actions}>
-            <TouchableOpacity style={styles.btnSecondary} onPress={handleCopy}>
+            <TouchableOpacity
+              style={styles.btnSecondary}
+              onPress={handleCopy}
+              accessibilityRole="button"
+              accessibilityLabel="Copy receipt message"
+            >
               <Text style={styles.btnSecondaryText}>Copy Message</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.btnPrimary} onPress={handleShare}>
+            <TouchableOpacity
+              style={styles.btnPrimary}
+              onPress={handleShare}
+              accessibilityRole="button"
+              accessibilityLabel="Share receipt message"
+            >
               <Text style={styles.btnPrimaryText}>Share to Messenger / SMS</Text>
             </TouchableOpacity>
           </View>
