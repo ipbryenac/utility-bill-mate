@@ -3,6 +3,11 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
+import {
+  serializeBackup,
+  type BackupPhoto,
+  type UtilityBillMateBackup,
+} from '../db/backupFormat.ts';
 
 const METERS_FOLDER = 'meters';
 
@@ -118,6 +123,112 @@ export function pruneOldMeterPhotos(keepMonths: number): number {
   }
 
   return removed;
+}
+
+function mimeTypeForPath(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
+/**
+ * Normalises any stored photo reference to the canonical `meters/<file>` path
+ * used inside backups. Legacy absolute `file://`/`content://` URIs are reduced
+ * to their file name so they can be re-created on a different device.
+ */
+function normalizeMeterPhotoPath(uri: string | null): string | null {
+  if (!uri) return null;
+  if (uri.startsWith(`${METERS_FOLDER}/`)) return uri;
+
+  const marker = `/${METERS_FOLDER}/`;
+  const markerIndex = uri.indexOf(marker);
+  if (markerIndex >= 0) {
+    return `${METERS_FOLDER}/${uri.slice(markerIndex + marker.length)}`;
+  }
+
+  if (uri.startsWith('file://') || uri.startsWith('content://')) {
+    const name = uri.split('/').pop();
+    if (name) return `${METERS_FOLDER}/${name}`;
+  }
+
+  return uri;
+}
+
+function photoSources(data: UtilityBillMateBackup['data']): Map<string, string> {
+  // canonical relative path -> URI to read from this device
+  const sources = new Map<string, string>();
+
+  const add = (uri: string | null) => {
+    const relative = normalizeMeterPhotoPath(uri);
+    if (!relative) return;
+    if (!sources.has(relative)) {
+      const readable =
+        uri!.startsWith('file://') || uri!.startsWith('content://')
+          ? uri!
+          : new File(Paths.document, relative).uri;
+      sources.set(relative, readable);
+    }
+  };
+
+  for (const zone of data.zones) add(zone.lastPhotoUri);
+  for (const config of data.unitConfigs) add(config.lastPhotoUri);
+  for (const snapshot of data.snapshots) add(snapshot.photoUri);
+
+  return sources;
+}
+
+/** Reads every referenced meter photo and returns them as base64 for embedding in a backup. */
+export async function collectBackupPhotos(
+  data: UtilityBillMateBackup['data']
+): Promise<BackupPhoto[]> {
+  const photos: BackupPhoto[] = [];
+
+  for (const [relative, uri] of photoSources(data)) {
+    try {
+      const file = new File(uri);
+      if (!file.exists) continue;
+      const base64 = await file.base64();
+      photos.push({ path: relative, mimeType: mimeTypeForPath(relative), base64 });
+    } catch {
+      // A missing/unreadable photo should not block the whole backup.
+    }
+  }
+
+  return photos;
+}
+
+/** Serialises the database payload together with all meter photos. */
+export async function exportBackupWithPhotos(
+  data: UtilityBillMateBackup['data']
+): Promise<string> {
+  const photos = await collectBackupPhotos(data);
+  return serializeBackup(data, photos);
+}
+
+/** Writes embedded photos back to the local `meters/` folder after a restore. */
+export async function restoreBackupPhotos(photos: BackupPhoto[] | undefined): Promise<number> {
+  if (!photos?.length) return 0;
+
+  ensureMetersDirectory();
+  let restored = 0;
+
+  for (const photo of photos) {
+    const relative = normalizeMeterPhotoPath(photo.path);
+    if (!relative || !relative.startsWith(`${METERS_FOLDER}/`)) continue;
+
+    try {
+      const file = new File(Paths.document, relative);
+      if (file.exists) file.delete();
+      file.create({ intermediates: true, overwrite: true });
+      await file.write(photo.base64, { encoding: 'base64' });
+      restored += 1;
+    } catch {
+      // Skip individual corrupt photos; the database restore still succeeds.
+    }
+  }
+
+  return restored;
 }
 
 export async function shareBackupJsonFile(jsonContent: string): Promise<void> {

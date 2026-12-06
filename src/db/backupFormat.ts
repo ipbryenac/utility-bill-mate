@@ -8,7 +8,14 @@ import type {
   UtilityZoneRecord,
 } from '../types/app.ts';
 
-export const BACKUP_FORMAT_VERSION = 1;
+export const BACKUP_FORMAT_VERSION = 2;
+
+/** A meter photo embedded in the backup as base64, keyed by its relative path. */
+export interface BackupPhoto {
+  path: string;
+  mimeType: string;
+  base64: string;
+}
 
 export interface UtilityBillMateBackup {
   format: 'utility-bill-mate-backup';
@@ -23,14 +30,20 @@ export interface UtilityBillMateBackup {
     savedCycles: SavedBillingCycleRecord[];
     snapshots: UnitBillSnapshotRecord[];
   };
+  /** Present in version 2+ backups. Older backups simply omit photos. */
+  photos?: BackupPhoto[];
 }
 
-export function serializeBackup(data: UtilityBillMateBackup['data']): string {
+export function serializeBackup(
+  data: UtilityBillMateBackup['data'],
+  photos: BackupPhoto[] = []
+): string {
   const payload: UtilityBillMateBackup = {
     format: 'utility-bill-mate-backup',
     version: BACKUP_FORMAT_VERSION,
     exportedAt: new Date().toISOString(),
     data,
+    photos,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -63,6 +76,22 @@ export function parseAndValidateBackup(rawJson: string): UtilityBillMateBackup {
     !Array.isArray(backup.data.snapshots)
   ) {
     throw new Error('Backup file is missing required database tables.');
+  }
+
+  if (backup.photos !== undefined) {
+    if (!Array.isArray(backup.photos)) {
+      throw new Error('Backup file has an invalid photos section.');
+    }
+    for (const photo of backup.photos) {
+      if (
+        !photo ||
+        typeof photo.path !== 'string' ||
+        !photo.path ||
+        typeof photo.base64 !== 'string'
+      ) {
+        throw new Error('Backup file contains an invalid meter photo.');
+      }
+    }
   }
 
   return backup;

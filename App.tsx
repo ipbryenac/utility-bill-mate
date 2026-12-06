@@ -13,6 +13,7 @@ import { StatusBar } from "expo-status-bar";
 import { BookOpen, Building, Calculator, Database } from "lucide-react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { openExpoDatabaseAdapter } from "./src/db/expoDb";
+import { parseAndValidateBackup } from "./src/db/backupFormat";
 import { BillingRepository } from "./src/db/repository";
 import {
   createDraftForMonth,
@@ -27,10 +28,12 @@ import { ComputeScreen } from "./src/screens/ComputeScreen";
 import { HistoryScreen } from "./src/screens/HistoryScreen";
 import {
   captureAndCompressMeterPhoto,
+  exportBackupWithPhotos,
   getMeterPhotoStats,
   pickBackupJsonContent,
   pruneOldMeterPhotos,
   resolveMeterPhotoUri,
+  restoreBackupPhotos,
   shareBackupJsonFile,
 } from "./src/services/mediaStorage";
 import { COLORS, RADIUS, SPACING } from "./src/theme";
@@ -225,9 +228,9 @@ export default function App() {
       try {
         const adapter = await openExpoDatabaseAdapter();
         const instance = new BillingRepository(adapter);
-        // Start empty on fresh installs so real users never see demo data.
-        // The sample data remains available from Backup > Reset Demo Data.
-        await instance.init(false);
+        // Seed the built-in November 2026 dataset on a fresh install so the app
+        // is usable immediately. Existing data is never overwritten.
+        await instance.init(true);
         if (!mounted) return;
         setRepo(instance);
 
@@ -525,9 +528,11 @@ export default function App() {
               <TouchableOpacity
                 style={styles.emptyStateLink}
                 onPress={() => setActiveTab("backup")}
+                accessibilityRole="button"
+                accessibilityLabel="Restore default data from Backup"
               >
                 <Text style={styles.emptyStateLinkText}>
-                  Or load the demo data from Backup
+                  Or restore the default data from Backup
                 </Text>
               </TouchableOpacity>
             </View>
@@ -608,7 +613,8 @@ export default function App() {
               photoStats={photoStats}
               onExportBackup={async () => {
                 try {
-                  const json = await repo.exportBackupJson();
+                  const data = await repo.exportBackupData();
+                  const json = await exportBackupWithPhotos(data);
                   await shareBackupJsonFile(json);
                 } catch (err) {
                   Alert.alert(
@@ -623,9 +629,17 @@ export default function App() {
                 try {
                   const content = await pickBackupJsonContent();
                   if (!content) return;
+                  const backup = parseAndValidateBackup(content);
+                  const photoCount = backup.photos?.length ?? 0;
                   Alert.alert(
                     "Restore Backup?",
-                    "This replaces all buildings, bills, and payment records on this phone with the selected backup file. Meter photos are not included in the backup. This cannot be undone.",
+                    `This replaces all buildings, bills, and payment records on this phone with the selected backup file.${
+                      photoCount > 0
+                        ? ` It also restores ${photoCount} meter photo${
+                            photoCount === 1 ? "" : "s"
+                          }.`
+                        : " The backup contains no meter photos."
+                    } This cannot be undone.`,
                     [
                       { text: "Cancel", style: "cancel" },
                       {
@@ -633,11 +647,19 @@ export default function App() {
                         style: "destructive",
                         onPress: async () => {
                           try {
-                            await repo.restoreBackupJson(content);
+                            await repo.restoreBackupData(backup);
+                            const restoredPhotos = await restoreBackupPhotos(
+                              backup.photos,
+                            );
+                            refreshPhotoStats();
                             await reloadData(repo, { preserveInputs: false });
                             Alert.alert(
                               "Restored",
-                              "Backup restored successfully.",
+                              restoredPhotos > 0
+                                ? `Backup and ${restoredPhotos} meter photo${
+                                    restoredPhotos === 1 ? "" : "s"
+                                  } restored successfully.`
+                                : "Backup restored successfully.",
                             );
                           } catch (err) {
                             Alert.alert(

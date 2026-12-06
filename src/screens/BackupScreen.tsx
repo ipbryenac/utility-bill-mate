@@ -62,15 +62,26 @@ export function BackupScreen({
       <View style={styles.card}>
         <Text style={styles.cardTitle}>1-Tap Backup & Restore</Text>
         <Text style={styles.cardDesc}>
-          Save a tiny JSON backup file to Google Drive, Files, or Messenger so you never lose your
-          buildings, meter history, or payment records if you switch phones.
+          Save a single JSON backup file to Google Drive, Files, or Messenger. It embeds your
+          buildings, meter history, payment records, and meter photos so you can move everything to a
+          new phone. Larger photo libraries make the file bigger.
         </Text>
 
-        <TouchableOpacity style={styles.primaryBtn} onPress={onExportBackup}>
+        <TouchableOpacity
+          style={styles.primaryBtn}
+          onPress={onExportBackup}
+          accessibilityRole="button"
+          accessibilityLabel="Export backup file including meter photos"
+        >
           <Text style={styles.primaryBtnText}>Export Backup File (.json)</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.secondaryBtn} onPress={onRestoreBackup}>
+        <TouchableOpacity
+          style={styles.secondaryBtn}
+          onPress={onRestoreBackup}
+          accessibilityRole="button"
+          accessibilityLabel="Restore from backup file"
+        >
           <Text style={styles.secondaryBtnText}>Restore From Backup File</Text>
         </TouchableOpacity>
       </View>
@@ -105,25 +116,27 @@ export function BackupScreen({
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Demo Presets</Text>
+        <Text style={styles.cardTitle}>Default Data</Text>
         <Text style={styles.cardDesc}>
-          Reset the app back to the sample Main Residence (Nov 2026 Sir Dan & Prince + Water
-          Minimum) and Other Building templates.
+          Restore the built-in starting data: Main Residence (Nov 2026 Sir Dan & Prince + Water
+          Minimum) and Other Building templates. This is the same data a fresh install starts with.
         </Text>
         <TouchableOpacity
           style={styles.dangerBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Restore built-in default data"
           onPress={() =>
             Alert.alert(
-              'Reset to Demo Data',
-              'This will replace your current buildings and bills with the default demo templates.',
+              'Restore Default Data',
+              'This will replace your current buildings and bills with the built-in default templates.',
               [
                 { text: 'Cancel', style: 'cancel' },
-                { text: 'Reset', style: 'destructive', onPress: onResetDemo },
+                { text: 'Restore', style: 'destructive', onPress: onResetDemo },
               ]
             )
           }
         >
-          <Text style={styles.dangerBtnText}>Reset Demo Data</Text>
+          <Text style={styles.dangerBtnText}>Restore Default Data</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>

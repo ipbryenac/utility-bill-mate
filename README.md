@@ -16,7 +16,9 @@ Offline-first mobile utility billing calculator and tenant ledger built with **E
   - 1-tap copy/share individual utility receipts or combined monthly statements (Rent + Electric + Water) for Messenger/SMS.
   - Mark tenant bills **Paid / Unpaid** and track outstanding balances.
 - **1-Tap Backup & Restore (`src/screens/BackupScreen.tsx`):**
-  - Export/restore tiny `.json` backups via the system share sheet and document picker.
+  - Export/restore a single `.json` backup via the system share sheet and document picker.
+  - Backups embed the SQLite tables **and** the compressed meter photos as base64, so a restore on a new phone keeps photo history intact. Larger photo libraries produce larger backup files.
+  - A fresh install ships with the built-in November 2026 data (Main Residence + Other Building templates); **Backup → Restore Default Data** restores it later.
 
 ## Commands
 

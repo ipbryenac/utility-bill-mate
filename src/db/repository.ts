@@ -766,7 +766,7 @@ export class BillingRepository {
     });
   }
 
-  async exportBackupJson(): Promise<string> {
+  async exportBackupData(): Promise<UtilityBillMateBackup['data']> {
     const buildings = (
       await this.db.getAll<BuildingRow>('SELECT * FROM buildings ORDER BY sort_order ASC')
     ).map(mapBuilding);
@@ -791,7 +791,7 @@ export class BillingRepository {
       )
     ).map(mapSnapshot);
 
-    return serializeBackup({
+    return {
       buildings,
       units,
       zones,
@@ -799,11 +799,14 @@ export class BillingRepository {
       settings,
       savedCycles,
       snapshots,
-    });
+    };
   }
 
-  async restoreBackupJson(rawJson: string): Promise<UtilityBillMateBackup> {
-    const backup = parseAndValidateBackup(rawJson);
+  async exportBackupJson(): Promise<string> {
+    return serializeBackup(await this.exportBackupData());
+  }
+
+  async restoreBackupData(backup: UtilityBillMateBackup): Promise<void> {
     const validCycleIds = new Set(backup.data.savedCycles.map((c) => c.id));
     const cleanedData = {
       ...backup.data,
@@ -813,6 +816,11 @@ export class BillingRepository {
       await this.clearAllTables();
       await insertSeedDataInTx(this.db, cleanedData);
     });
+  }
+
+  async restoreBackupJson(rawJson: string): Promise<UtilityBillMateBackup> {
+    const backup = parseAndValidateBackup(rawJson);
+    await this.restoreBackupData(backup);
     return backup;
   }
 }
