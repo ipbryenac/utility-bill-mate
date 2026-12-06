@@ -28,6 +28,8 @@ import type {
   UtilityZoneRecord,
 } from '../types/app';
 
+const MAX_VISIBLE_UNITS_PER_FLOOR = 4;
+
 interface BuildingsScreenProps {
   workspaces: BuildingWorkspace[];
   selectedBuildingId: string;
@@ -54,6 +56,35 @@ interface BuildingsScreenProps {
   onUpdateZone: (zone: UtilityZoneRecord) => Promise<void>;
   onDeleteZone: (zoneId: string) => Promise<void>;
   onUpdateSettings: (settings: BuildingUtilitySettingsRecord) => Promise<void>;
+}
+
+function normalizeFloorLabel(rawZoneName: string): string {
+  return rawZoneName
+    .replace(/\s*\(Absorber\)\s*/i, '')
+    .replace(/\s*Meter\s*/i, '')
+    .trim();
+}
+
+function getUnitFloorGroup(
+  unit: UnitRecord,
+  workspace: BuildingWorkspace
+): { key: string; title: string } {
+  const elecZoneId = workspace.unitConfigs.electric[unit.id]?.zoneId;
+  const waterZoneId = workspace.unitConfigs.water[unit.id]?.zoneId;
+  const zone =
+    workspace.zones.electric.find((z) => z.id === elecZoneId) ??
+    workspace.zones.water.find((z) => z.id === waterZoneId);
+  if (zone) {
+    const label = normalizeFloorLabel(zone.name);
+    return { key: `floor:${label.toLowerCase()}`, title: label };
+  }
+  if (/upper/i.test(unit.name)) {
+    return { key: 'floor:upper floor', title: 'Upper Floor' };
+  }
+  if (/bottom|ground|lower/i.test(unit.name)) {
+    return { key: 'floor:bottom floor', title: 'Bottom Floor' };
+  }
+  return { key: 'floor:other', title: 'Other Units' };
 }
 
 export function BuildingsScreen({
@@ -89,6 +120,8 @@ export function BuildingsScreen({
 
   const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
   const [roomsExpanded, setRoomsExpanded] = useState(false);
+  const [expandedFloorKeys, setExpandedFloorKeys] = useState<Record<string, boolean>>({});
+  const [expandedOverflowKeys, setExpandedOverflowKeys] = useState<Record<string, boolean>>({});
   const [expandedUnitId, setExpandedUnitId] = useState<string | null>(null);
   const [zonesExpanded, setZonesExpanded] = useState(false);
   const [expandedZoneId, setExpandedZoneId] = useState<string | null>(null);
@@ -140,6 +173,235 @@ export function BuildingsScreen({
 
   const editingUnit = workspace?.units.find((u) => u.id === editingUnitId) ?? null;
 
+  const floorGroups = (() => {
+    if (!workspace) return [];
+    const map = new Map<string, { key: string; title: string; units: UnitRecord[] }>();
+    for (const unit of workspace.units) {
+      const grp = getUnitFloorGroup(unit, workspace);
+      const existing = map.get(grp.key);
+      if (existing) {
+        existing.units.push(unit);
+      } else {
+        map.set(grp.key, { key: grp.key, title: grp.title, units: [unit] });
+      }
+    }
+    return Array.from(map.values());
+  })();
+
+  const renderUnitCard = (unit: UnitRecord) => {
+    if (!workspace) return null;
+    const elecCfg = workspace.unitConfigs.electric[unit.id];
+    const waterCfg = workspace.unitConfigs.water[unit.id];
+    const isOccupied = unit.occupancyStatus === 'occupied';
+    const isEnlarged = expandedUnitId === unit.id;
+
+    const renderUnitsWithOverflow = (units: UnitRecord[], groupKey: string) => {
+    const hasOverflow = units.length > MAX_VISIBLE_UNITS_PER_FLOOR;
+    const isExpanded = Boolean(expandedOverflowKeys[groupKey]);
+    const visibleUnits =
+      hasOverflow && !isExpanded ? units.slice(0, MAX_VISIBLE_UNITS_PER_FLOOR) : units;
+    const hiddenCount = units.length - MAX_VISIBLE_UNITS_PER_FLOOR;
+
+    return (
+      <>
+        {visibleUnits.map((unit) => renderUnitCard(unit))}
+        {hasOverflow ? (
+          <TouchableOpacity
+            style={styles.overflowCard}
+            onPress={() => {
+              animateLayout();
+              setExpandedOverflowKeys((prev) => ({ ...prev, [groupKey]: !isExpanded }));
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isExpanded
+                ? `Hide ${hiddenCount} extra units`
+                : `Show ${hiddenCount} more units`
+            }
+            accessibilityState={{ expanded: isExpanded }}
+          >
+            <Text style={styles.overflowCardText}>
+              {isExpanded
+                ? `Hide ${hiddenCount} extra unit${hiddenCount > 1 ? 's' : ''}`
+                : `Show ${hiddenCount} more unit${hiddenCount > 1 ? 's' : ''}`}
+            </Text>
+            <AnimatedChevron expanded={isExpanded} color={COLORS.primaryDark} size={16} />
+          </TouchableOpacity>
+        ) : null}
+      </>
+    );
+  };
+
+  return (
+      <View key={unit.id} style={[styles.card, isEnlarged && styles.enlargedCard]}>
+        <TouchableOpacity
+          style={styles.unitTopRow}
+          onPress={() => {
+            animateLayout();
+            setExpandedUnitId(isEnlarged ? null : unit.id);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`${unit.name}, ${isOccupied ? 'occupied' : 'vacant'}`}
+          accessibilityHint={isEnlarged ? 'Collapses room details' : 'Expands room details'}
+          accessibilityState={{ expanded: isEnlarged }}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.unitTitle, isEnlarged && styles.enlargedTitle]}>{unit.name}</Text>
+            <Text style={styles.unitSub}>
+              {unit.tenantName || 'No tenant'}
+              {unit.monthlyRent > 0 ? ` • Rent ₱${unit.monthlyRent}` : ''}
+            </Text>
+          </View>
+          <View style={styles.rightCluster}>
+            <View
+              style={[
+                styles.statusPill,
+                isOccupied ? styles.statusOccupied : styles.statusVacant,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusPillText,
+                  isOccupied ? styles.statusOccupiedText : styles.statusVacantText,
+                ]}
+              >
+                {isOccupied ? 'Occupied' : 'Vacant'}
+              </Text>
+            </View>
+            <AnimatedChevron expanded={isEnlarged} size={16} />
+          </View>
+        </TouchableOpacity>
+
+        {isEnlarged ? (
+          <>
+            <View style={styles.metaGrid}>
+              <View style={styles.metaRow}>
+                <Zap size={13} color={COLORS.electric} strokeWidth={2.4} />
+                <Text style={styles.metaLine}>
+                  Electric: {elecCfg?.meterMode ?? 'submetered'}
+                  {elecCfg?.lastReading !== null && elecCfg?.lastReading !== undefined
+                    ? ` (Last: ${elecCfg.lastReading})`
+                    : ''}
+                  {elecCfg?.sharesRemainder ? ' • Splits zone remainder' : ''}
+                </Text>
+              </View>
+              <View style={styles.metaRow}>
+                <Droplets size={13} color={COLORS.water} strokeWidth={2.4} />
+                <Text style={styles.metaLine}>
+                  Water: {waterCfg?.meterMode ?? 'submetered'}
+                  {waterCfg?.lastReading !== null && waterCfg?.lastReading !== undefined
+                    ? ` (Last: ${waterCfg.lastReading})`
+                    : ''}
+                  {waterCfg?.sharesRemainder ? ' • Splits zone remainder' : ''}
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={[
+                styles.statusChangerBtn,
+                isOccupied ? styles.statusOccupied : styles.statusVacant,
+              ]}
+              onPress={() =>
+                onUpdateUnit({
+                  ...unit,
+                  occupancyStatus: isOccupied ? 'vacant' : 'occupied',
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel={`${unit.name} is ${
+                isOccupied ? 'occupied' : 'vacant'
+              }. Switch to ${isOccupied ? 'vacant' : 'occupied'}`}
+            >
+              <Text
+                style={[
+                  styles.statusChangerText,
+                  isOccupied ? styles.statusOccupiedText : styles.statusVacantText,
+                ]}
+              >
+                Status: {isOccupied ? 'Occupied' : 'Vacant'} (1-Tap to Switch to{' '}
+                {isOccupied ? 'Vacant' : 'Occupied'})
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.enlargedActionsRow}>
+              <TouchableOpacity
+                style={styles.editBtn}
+                onPress={() => setEditingUnitId(unit.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${unit.name}`}
+              >
+                <Text style={styles.editBtnText}>Edit</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.addInlineBtn}
+                onPress={() => setShowAddUnit(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Add another room"
+              >
+                <Text style={styles.addInlineBtnText}>+ Add</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.deleteInlineBtn}
+                onPress={() =>
+                  Alert.alert('Remove Room', `Delete ${unit.name}?`, [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Delete',
+                      style: 'destructive',
+                      onPress: () => onDeleteUnit(unit.id),
+                    },
+                  ])
+                }
+                accessibilityRole="button"
+                accessibilityLabel={`Delete room ${unit.name}`}
+              >
+                <Text style={styles.dangerText}>Delete</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : null}
+      </View>
+    );
+  };
+
+  const renderUnitsWithOverflow = (units: UnitRecord[], groupKey: string) => {
+    const hasOverflow = units.length > MAX_VISIBLE_UNITS_PER_FLOOR;
+    const isExpanded = Boolean(expandedOverflowKeys[groupKey]);
+    const visibleUnits =
+      hasOverflow && !isExpanded ? units.slice(0, MAX_VISIBLE_UNITS_PER_FLOOR) : units;
+    const hiddenCount = units.length - MAX_VISIBLE_UNITS_PER_FLOOR;
+
+    return (
+      <>
+        {visibleUnits.map((unit) => renderUnitCard(unit))}
+        {hasOverflow ? (
+          <TouchableOpacity
+            style={styles.overflowCard}
+            onPress={() => {
+              animateLayout();
+              setExpandedOverflowKeys((prev) => ({ ...prev, [groupKey]: !isExpanded }));
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isExpanded
+                ? `Hide ${hiddenCount} extra units`
+                : `Show ${hiddenCount} more units`
+            }
+            accessibilityState={{ expanded: isExpanded }}
+          >
+            <Text style={styles.overflowCardText}>
+              {isExpanded
+                ? `Hide ${hiddenCount} extra unit${hiddenCount > 1 ? 's' : ''}`
+                : `Show ${hiddenCount} more unit${hiddenCount > 1 ? 's' : ''}`}
+            </Text>
+            <AnimatedChevron expanded={isExpanded} color={COLORS.primaryDark} size={16} />
+          </TouchableOpacity>
+        ) : null}
+      </>
+    );
+  };
+
   return (
     <ScrollView
       style={styles.container}
@@ -163,7 +425,44 @@ export function BuildingsScreen({
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsRow}>
         {workspaces.map((ws) => {
           const active = workspace && ws.building.id === workspace.building.id;
-          return (
+          const renderUnitsWithOverflow = (units: UnitRecord[], groupKey: string) => {
+    const hasOverflow = units.length > MAX_VISIBLE_UNITS_PER_FLOOR;
+    const isExpanded = Boolean(expandedOverflowKeys[groupKey]);
+    const visibleUnits =
+      hasOverflow && !isExpanded ? units.slice(0, MAX_VISIBLE_UNITS_PER_FLOOR) : units;
+    const hiddenCount = units.length - MAX_VISIBLE_UNITS_PER_FLOOR;
+
+    return (
+      <>
+        {visibleUnits.map((unit) => renderUnitCard(unit))}
+        {hasOverflow ? (
+          <TouchableOpacity
+            style={styles.overflowCard}
+            onPress={() => {
+              animateLayout();
+              setExpandedOverflowKeys((prev) => ({ ...prev, [groupKey]: !isExpanded }));
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isExpanded
+                ? `Hide ${hiddenCount} extra units`
+                : `Show ${hiddenCount} more units`
+            }
+            accessibilityState={{ expanded: isExpanded }}
+          >
+            <Text style={styles.overflowCardText}>
+              {isExpanded
+                ? `Hide ${hiddenCount} extra unit${hiddenCount > 1 ? 's' : ''}`
+                : `Show ${hiddenCount} more unit${hiddenCount > 1 ? 's' : ''}`}
+            </Text>
+            <AnimatedChevron expanded={isExpanded} color={COLORS.primaryDark} size={16} />
+          </TouchableOpacity>
+        ) : null}
+      </>
+    );
+  };
+
+  return (
             <TouchableOpacity
               key={ws.building.id}
               style={[styles.chip, active && styles.chipActive]}
@@ -294,150 +593,82 @@ export function BuildingsScreen({
 
               {workspace.units.length === 0 ? (
                 <Text style={styles.emptyDropdownText}>No rooms yet. Tap + Add Room above.</Text>
-              ) : (
-                workspace.units.map((unit) => {
-                  const elecCfg = workspace.unitConfigs.electric[unit.id];
-                  const waterCfg = workspace.unitConfigs.water[unit.id];
-                  const isOccupied = unit.occupancyStatus === 'occupied';
-                  const isEnlarged = expandedUnitId === unit.id;
+              ) : floorGroups.length > 1 ? (
+                floorGroups.map((group) => {
+                  const groupOpen = Boolean(expandedFloorKeys[group.key]);
+                  const occCount = group.units.filter((u) => u.occupancyStatus === 'occupied').length;
+                  const vacCount = group.units.length - occCount;
+                  const renderUnitsWithOverflow = (units: UnitRecord[], groupKey: string) => {
+    const hasOverflow = units.length > MAX_VISIBLE_UNITS_PER_FLOOR;
+    const isExpanded = Boolean(expandedOverflowKeys[groupKey]);
+    const visibleUnits =
+      hasOverflow && !isExpanded ? units.slice(0, MAX_VISIBLE_UNITS_PER_FLOOR) : units;
+    const hiddenCount = units.length - MAX_VISIBLE_UNITS_PER_FLOOR;
 
-                  return (
-                    <View
-                      key={unit.id}
-                      style={[styles.card, isEnlarged && styles.enlargedCard]}
-                    >
+    return (
+      <>
+        {visibleUnits.map((unit) => renderUnitCard(unit))}
+        {hasOverflow ? (
+          <TouchableOpacity
+            style={styles.overflowCard}
+            onPress={() => {
+              animateLayout();
+              setExpandedOverflowKeys((prev) => ({ ...prev, [groupKey]: !isExpanded }));
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isExpanded
+                ? `Hide ${hiddenCount} extra units`
+                : `Show ${hiddenCount} more units`
+            }
+            accessibilityState={{ expanded: isExpanded }}
+          >
+            <Text style={styles.overflowCardText}>
+              {isExpanded
+                ? `Hide ${hiddenCount} extra unit${hiddenCount > 1 ? 's' : ''}`
+                : `Show ${hiddenCount} more unit${hiddenCount > 1 ? 's' : ''}`}
+            </Text>
+            <AnimatedChevron expanded={isExpanded} color={COLORS.primaryDark} size={16} />
+          </TouchableOpacity>
+        ) : null}
+      </>
+    );
+  };
+
+  return (
+                    <View key={group.key} style={styles.floorGroupWrap}>
                       <TouchableOpacity
-                        style={styles.unitTopRow}
+                        style={[styles.floorGroupCard, groupOpen && styles.floorGroupCardOpen]}
                         onPress={() => {
                           animateLayout();
-                          setExpandedUnitId(isEnlarged ? null : unit.id);
+                          setExpandedFloorKeys((prev) => ({ ...prev, [group.key]: !groupOpen }));
+                          setExpandedUnitId(null);
                         }}
                         accessibilityRole="button"
-                        accessibilityLabel={`${unit.name}, ${isOccupied ? 'occupied' : 'vacant'}`}
-                        accessibilityHint={isEnlarged ? 'Collapses room details' : 'Expands room details'}
-                        accessibilityState={{ expanded: isEnlarged }}
+                        accessibilityLabel={`${group.title}, ${group.units.length} rooms`}
+                        accessibilityState={{ expanded: groupOpen }}
                       >
                         <View style={{ flex: 1 }}>
-                          <Text style={[styles.unitTitle, isEnlarged && styles.enlargedTitle]}>
-                            {unit.name}
+                          <Text style={styles.floorGroupTitle}>
+                            {group.title} ({group.units.length})
                           </Text>
-                          <Text style={styles.unitSub}>
-                            {unit.tenantName || 'No tenant'}
-                            {unit.monthlyRent > 0 ? ` • Rent ₱${unit.monthlyRent}` : ''}
+                          <Text style={styles.dropdownSub}>
+                            {occCount} Occupied • {vacCount} Vacant
                           </Text>
                         </View>
-                        <View style={styles.rightCluster}>
-                          <View
-                            style={[
-                              styles.statusPill,
-                              isOccupied ? styles.statusOccupied : styles.statusVacant,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.statusPillText,
-                                isOccupied ? styles.statusOccupiedText : styles.statusVacantText,
-                              ]}
-                            >
-                              {isOccupied ? 'Occupied' : 'Vacant'}
-                            </Text>
-                          </View>
-                          <AnimatedChevron expanded={isEnlarged} size={16} />
-                        </View>
+                        <AnimatedChevron expanded={groupOpen} color={COLORS.primaryDark} size={17} />
                       </TouchableOpacity>
 
-                      {isEnlarged ? (
-                        <>
-                          <View style={styles.metaGrid}>
-                            <View style={styles.metaRow}>
-                              <Zap size={13} color={COLORS.electric} strokeWidth={2.4} />
-                              <Text style={styles.metaLine}>
-                                Electric: {elecCfg?.meterMode ?? 'submetered'}
-                                {elecCfg?.lastReading !== null && elecCfg?.lastReading !== undefined
-                                  ? ` (Last: ${elecCfg.lastReading})`
-                                  : ''}
-                                {elecCfg?.sharesRemainder ? ' • Splits zone remainder' : ''}
-                              </Text>
-                            </View>
-                            <View style={styles.metaRow}>
-                              <Droplets size={13} color={COLORS.water} strokeWidth={2.4} />
-                              <Text style={styles.metaLine}>
-                                Water: {waterCfg?.meterMode ?? 'submetered'}
-                                {waterCfg?.lastReading !== null && waterCfg?.lastReading !== undefined
-                                  ? ` (Last: ${waterCfg.lastReading})`
-                                  : ''}
-                                {waterCfg?.sharesRemainder ? ' • Splits zone remainder' : ''}
-                              </Text>
-                            </View>
-                          </View>
-
-                          <TouchableOpacity
-                            style={[
-                              styles.statusChangerBtn,
-                              isOccupied ? styles.statusOccupied : styles.statusVacant,
-                            ]}
-                            onPress={() =>
-                              onUpdateUnit({
-                                ...unit,
-                                occupancyStatus: isOccupied ? 'vacant' : 'occupied',
-                              })
-                            }
-                            accessibilityRole="button"
-                            accessibilityLabel={`${unit.name} is ${
-                              isOccupied ? 'occupied' : 'vacant'
-                            }. Switch to ${isOccupied ? 'vacant' : 'occupied'}`}
-                          >
-                            <Text
-                              style={[
-                                styles.statusChangerText,
-                                isOccupied ? styles.statusOccupiedText : styles.statusVacantText,
-                              ]}
-                            >
-                              Status: {isOccupied ? 'Occupied' : 'Vacant'} (1-Tap to Switch to{' '}
-                              {isOccupied ? 'Vacant' : 'Occupied'})
-                            </Text>
-                          </TouchableOpacity>
-
-                          <View style={styles.enlargedActionsRow}>
-                            <TouchableOpacity
-                              style={styles.editBtn}
-                              onPress={() => setEditingUnitId(unit.id)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Edit ${unit.name}`}
-                            >
-                              <Text style={styles.editBtnText}>Edit</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={styles.addInlineBtn}
-                              onPress={() => setShowAddUnit(true)}
-                              accessibilityRole="button"
-                              accessibilityLabel="Add another room"
-                            >
-                              <Text style={styles.addInlineBtnText}>+ Add</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={styles.deleteInlineBtn}
-                              onPress={() =>
-                                Alert.alert('Remove Room', `Delete ${unit.name}?`, [
-                                  { text: 'Cancel', style: 'cancel' },
-                                  {
-                                    text: 'Delete',
-                                    style: 'destructive',
-                                    onPress: () => onDeleteUnit(unit.id),
-                                  },
-                                ])
-                              }
-                              accessibilityRole="button"
-                              accessibilityLabel={`Delete room ${unit.name}`}
-                            >
-                              <Text style={styles.dangerText}>Delete</Text>
-                            </TouchableOpacity>
-                          </View>
-                        </>
+                      {groupOpen ? (
+                        <View style={styles.floorGroupBody}>
+                          {renderUnitsWithOverflow(group.units, group.key)}
+                        </View>
                       ) : null}
                     </View>
                   );
                 })
+              ) : (
+                renderUnitsWithOverflow(workspace.units, 'all')
               )}
             </View>
           ) : null}
@@ -485,7 +716,44 @@ export function BuildingsScreen({
               {(['electric', 'water'] as const).map((utility) =>
                 workspace.zones[utility].map((zone) => {
                   const isEnlarged = expandedZoneId === zone.id;
-                  return (
+                  const renderUnitsWithOverflow = (units: UnitRecord[], groupKey: string) => {
+    const hasOverflow = units.length > MAX_VISIBLE_UNITS_PER_FLOOR;
+    const isExpanded = Boolean(expandedOverflowKeys[groupKey]);
+    const visibleUnits =
+      hasOverflow && !isExpanded ? units.slice(0, MAX_VISIBLE_UNITS_PER_FLOOR) : units;
+    const hiddenCount = units.length - MAX_VISIBLE_UNITS_PER_FLOOR;
+
+    return (
+      <>
+        {visibleUnits.map((unit) => renderUnitCard(unit))}
+        {hasOverflow ? (
+          <TouchableOpacity
+            style={styles.overflowCard}
+            onPress={() => {
+              animateLayout();
+              setExpandedOverflowKeys((prev) => ({ ...prev, [groupKey]: !isExpanded }));
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isExpanded
+                ? `Hide ${hiddenCount} extra units`
+                : `Show ${hiddenCount} more units`
+            }
+            accessibilityState={{ expanded: isExpanded }}
+          >
+            <Text style={styles.overflowCardText}>
+              {isExpanded
+                ? `Hide ${hiddenCount} extra unit${hiddenCount > 1 ? 's' : ''}`
+                : `Show ${hiddenCount} more unit${hiddenCount > 1 ? 's' : ''}`}
+            </Text>
+            <AnimatedChevron expanded={isExpanded} color={COLORS.primaryDark} size={16} />
+          </TouchableOpacity>
+        ) : null}
+      </>
+    );
+  };
+
+  return (
                     <View
                       key={zone.id}
                       style={[styles.card, isEnlarged && styles.enlargedCard]}
@@ -1139,6 +1407,50 @@ const styles = StyleSheet.create({
   },
   dropdownBody: {
     marginBottom: SPACING.sm,
+  },
+  floorGroupWrap: {
+    marginBottom: SPACING.xs,
+  },
+  floorGroupCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.xs,
+  },
+  floorGroupCardOpen: {
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.cardMuted,
+  },
+  floorGroupTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  floorGroupBody: {
+    paddingLeft: SPACING.sm,
+  },
+  overflowCard: {
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 11,
+    marginBottom: SPACING.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  overflowCardText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   dropdownToolbar: {
     flexDirection: 'row',

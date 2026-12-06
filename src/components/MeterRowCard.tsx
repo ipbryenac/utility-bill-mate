@@ -33,6 +33,8 @@ interface MeterRowCardProps {
   photoUriResolved?: string | null;
   excludedFromBill?: boolean;
   onToggleExcluded?: () => void;
+  embedded?: boolean;
+  isFirstInGroup?: boolean;
 }
 
 export function MeterRowCard({
@@ -54,6 +56,8 @@ export function MeterRowCard({
   photoUriResolved,
   excludedFromBill = false,
   onToggleExcluded,
+  embedded = false,
+  isFirstInGroup = false,
 }: MeterRowCardProps) {
   const isVacant = occupancyStatus === 'vacant';
   const isExcluded = excludedFromBill;
@@ -78,8 +82,15 @@ export function MeterRowCard({
   };
 
   return (
-    <View style={[styles.card, isVacant && styles.cardVacant, isExcluded && styles.cardExcluded]}>
-      <View style={styles.headerRow}>
+    <View
+      style={[
+        embedded ? styles.embeddedRow : styles.card,
+        embedded && isFirstInGroup && styles.embeddedRowFirst,
+        isVacant && styles.cardVacant,
+        isExcluded && styles.cardExcluded,
+      ]}
+    >
+      <View style={[styles.headerRow, embedded && styles.headerRowCompact]}>
         <View style={styles.titleBlock}>
           <Text style={[styles.title, isVacant && styles.textMuted]} numberOfLines={1}>
             {title}
@@ -208,7 +219,8 @@ export function MeterRowCard({
         </View>
       ) : null}
 
-      {!isExcluded &&
+      {!embedded &&
+        !isExcluded &&
         (computedRemainderUsage > 0 ||
           (computedAmount !== undefined && computedAmount !== null)) && (
           <View style={styles.footerRow}>
@@ -229,7 +241,55 @@ export function MeterRowCard({
           </View>
         )}
 
-      {onToggleExcluded ? (
+      {embedded &&
+      ((!isExcluded &&
+        (computedRemainderUsage > 0 ||
+          (computedAmount !== undefined && computedAmount !== null))) ||
+        onToggleExcluded) ? (
+        <View style={styles.compactMetaRow}>
+          {onToggleExcluded ? (
+            <View style={styles.compactToggleWrap}>
+              <Switch
+                value={!isExcluded}
+                onValueChange={onToggleExcluded}
+                trackColor={{ false: COLORS.borderStrong, true: COLORS.primarySoft }}
+                thumbColor={isExcluded ? COLORS.textMuted : COLORS.primary}
+                style={styles.compactSwitch}
+                accessibilityRole="switch"
+                accessibilityLabel={`Include ${title} in this bill`}
+                accessibilityState={{ checked: !isExcluded }}
+              />
+              <Text style={styles.compactToggleLabel}>
+                {isExcluded ? 'Excluded' : 'Include'}
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.footerMeta}>
+              {!isExcluded && computedRemainderUsage > 0
+                ? `+ ${computedRemainderUsage} ${unitLabel} shared`
+                : ''}
+            </Text>
+          )}
+          <View style={styles.compactRightMeta}>
+            {!isExcluded && onToggleExcluded && computedRemainderUsage > 0 ? (
+              <Text style={styles.compactSharedText}>
+                +{computedRemainderUsage} {unitLabel} shared
+              </Text>
+            ) : null}
+            {!isExcluded && computedAmount !== undefined && computedAmount !== null ? (
+              <Text style={styles.amountDue}>
+                {isVacant ? 'Vacant: ' : ''}₱
+                {computedAmount.toLocaleString('en-PH', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
+      {!embedded && onToggleExcluded ? (
         <View style={styles.toggleRow}>
           <Text style={styles.toggleLabel}>Include in this bill</Text>
           <Switch
@@ -255,6 +315,49 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     padding: SPACING.md,
     marginBottom: SPACING.sm,
+  },
+  embeddedRow: {
+    paddingTop: 10,
+    marginTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  embeddedRowFirst: {
+    paddingTop: 0,
+    marginTop: 0,
+    borderTopWidth: 0,
+  },
+  headerRowCompact: {
+    marginBottom: 6,
+  },
+  compactMetaRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.xs,
+  },
+  compactToggleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  compactSwitch: {
+    transform: [{ scale: 0.82 }],
+  },
+  compactToggleLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  compactRightMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  compactSharedText: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
   },
   cardVacant: {
     backgroundColor: COLORS.vacantBg,

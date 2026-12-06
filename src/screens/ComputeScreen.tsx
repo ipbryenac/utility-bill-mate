@@ -53,6 +53,8 @@ import type {
   SavedBillingCycleRecord,
 } from '../types/app';
 
+const MAX_VISIBLE_UNITS_WITHOUT_ZONE_METER = 1;
+
 type ComputeStep = 'bill' | 'meters' | 'summary';
 
 interface ComputeScreenProps {
@@ -201,6 +203,8 @@ export function ComputeScreen({
   const [receiptModal, setReceiptModal] = useState<{ title: string; text: string } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [swipePreviewMonth, setSwipePreviewMonth] = useState<string | null>(null);
+  const [collapsedMeterGroups, setCollapsedMeterGroups] = useState<Record<string, boolean>>({});
+  const [expandedFloorOverflow, setExpandedFloorOverflow] = useState<Record<string, boolean>>({});
   const [pagerWidth, setPagerWidth] = useState(0);
   const { width: windowWidth } = useWindowDimensions();
   const pageWidth = pagerWidth || windowWidth;
@@ -349,10 +353,117 @@ export function ComputeScreen({
   );
   const zoneSummariesById = new Map(result.zoneSummaries.map((z) => [z.zoneId, z]));
 
-  const rootUnits = workspace.units.filter((u) => {
-    const cfg = configs[u.id];
-    return !cfg?.zoneId || !zones.some((z) => z.id === cfg.zoneId);
-  });
+  const upperZone = zones.find((z) => /upper/i.test(z.name));
+  const isAssignedToZone = (unitId: string, zoneId: string): boolean => {
+    const cfgZoneId = configs[unitId]?.zoneId;
+    if (cfgZoneId === zoneId) return true;
+    const unit = workspace.units.find((u) => u.id === unitId);
+    // Keep unzoned "Upper ..." units grouped visually under Upper Floor above Bottom Floor
+    return Boolean(
+      unit &&
+        (!cfgZoneId || !zones.some((z) => z.id === cfgZoneId)) &&
+        upperZone?.id === zoneId &&
+        /upper/i.test(unit.name)
+    );
+  };
+
+  const rootUnits = workspace.units.filter(
+    (u) =>
+      u.occupancyStatus === 'occupied' &&
+      !zones.some((z) => isAssignedToZone(u.id, z.id))
+  );
+
+  const renderMeterUnitsWithOverflow = (
+    units: BuildingWorkspace['units'],
+    sectionKey: string,
+    defaultAbsorberBadge: 'Shared' | 'Absorber',
+    firstItemHasNoDivider = false,
+    maxVisible = MAX_VISIBLE_UNITS_WITHOUT_ZONE_METER
+  ) => {
+    const hasOverflow = units.length > maxVisible;
+    const isExpanded = Boolean(expandedFloorOverflow[sectionKey]);
+    const visibleUnits = hasOverflow && !isExpanded ? units.slice(0, maxVisible) : units;
+    const hiddenCount = units.length - maxVisible;
+
+    return (
+      <>
+        {visibleUnits.map((unit, idx) => {
+          const cfg = configs[unit.id];
+          const uDraft = draft.unitDrafts[unit.id] ?? {
+            previousReading: '',
+            currentReading: '',
+            fixedAmount: '',
+            photoUri: null,
+          };
+          const line = unitBillsById.get(unit.id);
+          return (
+            <MeterRowCard
+              key={unit.id}
+              title={unit.name}
+              subtitle={unit.tenantName}
+              badgeText={
+                cfg?.meterMode === 'submetered'
+                  ? 'Sub-meter'
+                  : cfg?.meterMode === 'absorber'
+                    ? defaultAbsorberBadge
+                    : cfg?.meterMode
+              }
+              occupancyStatus={unit.occupancyStatus}
+              meterMode={cfg?.meterMode ?? 'submetered'}
+              unitLabel={result.unitLabel}
+              draft={uDraft}
+              computedBaseUsage={line?.baseUsage}
+              computedRemainderUsage={line?.remainderUsage ?? 0}
+              computedAmount={line?.amountRounded}
+              photoUriResolved={resolvePhotoUri(uDraft.photoUri)}
+              onChangeDraft={(patch) => onPatchUnitDraft(unit.id, patch)}
+              onCapturePhoto={() =>
+                onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'camera')
+              }
+              onPickPhoto={() =>
+                onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'gallery')
+              }
+              onViewPhoto={(uri) => setViewingPhotoUri(uri)}
+              onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
+              excludedFromBill={draft.excludedUnitIds.includes(unit.id)}
+              onToggleExcluded={
+                unit.occupancyStatus === 'occupied' ? () => toggleUnitExcluded(unit.id) : undefined
+              }
+              embedded
+              isFirstInGroup={firstItemHasNoDivider && idx === 0}
+            />
+          );
+        })}
+
+        {hasOverflow ? (
+          <TouchableOpacity
+            style={styles.overflowCard}
+            onPress={() => {
+              animateLayout();
+              setExpandedFloorOverflow((prev) => ({
+                ...prev,
+                [sectionKey]: !isExpanded,
+              }));
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isExpanded
+                ? `Hide ${hiddenCount} unit${hiddenCount > 1 ? 's' : ''}`
+                : `Show ${hiddenCount} ${maxVisible === 0 ? '' : 'more '}unit${hiddenCount > 1 ? 's' : ''}`
+            }
+            accessibilityState={{ expanded: isExpanded }}
+          >
+            <Text style={styles.overflowCardText}>
+              {isExpanded
+                ? `Hide ${hiddenCount} unit${hiddenCount > 1 ? 's' : ''}`
+                : `Show ${hiddenCount} ${maxVisible === 0 ? '' : 'more '}unit${hiddenCount > 1 ? 's' : ''}`}
+            </Text>
+            <AnimatedChevron expanded={isExpanded} color={COLORS.primaryDark} size={16} />
+          </TouchableOpacity>
+        ) : null}
+      </>
+    );
+  };
 
   const previousMonthKey = shiftMonth(draft.billingMonth, -1);
   const nextMonthKey = shiftMonth(draft.billingMonth, 1);
@@ -655,6 +766,14 @@ export function ComputeScreen({
             {step === 'bill' ? (
               <>
                 <View style={styles.sectionCard}>
+                  <View style={styles.cardMonthHeader}>
+                    <View style={styles.cardMonthPill}>
+                      <CalendarDays size={13} color={COLORS.primaryDark} strokeWidth={2.4} />
+                      <Text style={styles.cardMonthText}>
+                        {formatMonthLabel(draft.billingMonth)}
+                      </Text>
+                    </View>
+                  </View>
                   <View style={styles.sectionHeaderRow}>
                     <View style={styles.sectionTitleRow}>
                       {isElectric ? (
@@ -946,139 +1065,122 @@ export function ComputeScreen({
                     fixedAmount: '',
                     photoUri: null,
                   };
-                  const zoneUnits = workspace.units.filter((u) => configs[u.id]?.zoneId === zone.id);
+                  const zoneUnits = workspace.units.filter(
+                    (u) => u.occupancyStatus === 'occupied' && isAssignedToZone(u.id, zone.id)
+                  );
+
+                  const zoneKey = `zone:${zone.id}`;
+                  const zoneUnitsOpen = !collapsedMeterGroups[zoneKey];
 
                   return (
-                    <View key={zone.id} style={styles.zoneSection}>
-                      <View style={styles.zoneHeaderPill}>
-                        <Text style={styles.zoneHeaderText}>
-                          {zone.name} •{' '}
-                          {zone.meterMode === 'submetered'
-                            ? `Hallway remainder: ${zoneSummary?.remainderUsage ?? 0} ${result.unitLabel}`
-                            : `Absorbs ${zoneSummary?.zoneTotalUsage ?? 0} ${result.unitLabel}`}
-                        </Text>
-                      </View>
+                    <View key={zone.id} style={styles.floorGroupCard}>
+                      <TouchableOpacity
+                        style={styles.floorGroupHeader}
+                        onPress={() => {
+                          animateLayout();
+                          setCollapsedMeterGroups((prev) => ({
+                            ...prev,
+                            [zoneKey]: zoneUnitsOpen,
+                          }));
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${zone.name}, ${zoneUnits.length} units`}
+                        accessibilityState={{ expanded: zoneUnitsOpen }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.floorGroupTitle}>{zone.name}</Text>
+                          <Text style={styles.floorGroupSub}>
+                            {zone.meterMode === 'submetered'
+                              ? `Hallway remainder: ${zoneSummary?.remainderUsage ?? 0} ${result.unitLabel}`
+                              : `Absorbs ${zoneSummary?.zoneTotalUsage ?? 0} ${result.unitLabel}`}{' '}
+                            • {zoneUnits.length} unit{zoneUnits.length === 1 ? '' : 's'}
+                          </Text>
+                        </View>
+                        <AnimatedChevron expanded={zoneUnitsOpen} color={COLORS.primaryDark} size={17} />
+                      </TouchableOpacity>
 
-                      {zone.meterMode === 'submetered' ? (
-                        <MeterRowCard
-                          title={zone.name}
-                          subtitle="Floor Meter"
-                          badgeText="Zone"
-                          meterMode={zone.meterMode}
-                          unitLabel={result.unitLabel}
-                          draft={zoneDraft}
-                          computedBaseUsage={zoneSummary?.zoneTotalUsage ?? 0}
-                          photoUriResolved={resolvePhotoUri(zoneDraft.photoUri)}
-                          onChangeDraft={(patch) => onPatchZoneDraft(zone.id, patch)}
-                          onCapturePhoto={() =>
-                            onCaptureMeterPhoto({ kind: 'zone', id: zone.id }, 'camera')
-                          }
-                          onPickPhoto={() =>
-                            onCaptureMeterPhoto({ kind: 'zone', id: zone.id }, 'gallery')
-                          }
-                          onViewPhoto={(uri) => setViewingPhotoUri(uri)}
-                          onRemovePhoto={() => onPatchZoneDraft(zone.id, { photoUri: null })}
-                        />
+                      {zoneUnitsOpen ? (
+                        <View style={styles.floorGroupBody}>
+                          {zone.meterMode === 'submetered' ? (
+                            <MeterRowCard
+                              title={zone.name}
+                              subtitle="Floor Meter"
+                              badgeText="Zone"
+                              meterMode={zone.meterMode}
+                              unitLabel={result.unitLabel}
+                              draft={zoneDraft}
+                              computedBaseUsage={zoneSummary?.zoneTotalUsage ?? 0}
+                              photoUriResolved={resolvePhotoUri(zoneDraft.photoUri)}
+                              onChangeDraft={(patch) => onPatchZoneDraft(zone.id, patch)}
+                              onCapturePhoto={() =>
+                                onCaptureMeterPhoto({ kind: 'zone', id: zone.id }, 'camera')
+                              }
+                              onPickPhoto={() =>
+                                onCaptureMeterPhoto({ kind: 'zone', id: zone.id }, 'gallery')
+                              }
+                              onViewPhoto={(uri) => setViewingPhotoUri(uri)}
+                              onRemovePhoto={() => onPatchZoneDraft(zone.id, { photoUri: null })}
+                              embedded
+                              isFirstInGroup
+                            />
+                          ) : null}
+
+                          {renderMeterUnitsWithOverflow(
+                            zoneUnits,
+                            zoneKey,
+                            'Shared',
+                            zone.meterMode !== 'submetered',
+                            zone.meterMode === 'submetered'
+                              ? 0
+                              : MAX_VISIBLE_UNITS_WITHOUT_ZONE_METER
+                          )}
+                        </View>
                       ) : null}
-
-                      {zoneUnits.map((unit) => {
-                        const cfg = configs[unit.id];
-                        const uDraft = draft.unitDrafts[unit.id] ?? {
-                          previousReading: '',
-                          currentReading: '',
-                          fixedAmount: '',
-                          photoUri: null,
-                        };
-                        const line = unitBillsById.get(unit.id);
-                        return (
-                          <MeterRowCard
-                            key={unit.id}
-                            title={unit.name}
-                            subtitle={unit.tenantName}
-                            badgeText={
-                              cfg?.meterMode === 'submetered'
-                                ? 'Sub-meter'
-                                : cfg?.meterMode === 'absorber'
-                                  ? 'Shared'
-                                  : cfg?.meterMode
-                            }
-                            occupancyStatus={unit.occupancyStatus}
-                            meterMode={cfg?.meterMode ?? 'submetered'}
-                            unitLabel={result.unitLabel}
-                            draft={uDraft}
-                            computedBaseUsage={line?.baseUsage}
-                            computedRemainderUsage={line?.remainderUsage ?? 0}
-                            computedAmount={line?.amountRounded}
-                            photoUriResolved={resolvePhotoUri(uDraft.photoUri)}
-                            onChangeDraft={(patch) => onPatchUnitDraft(unit.id, patch)}
-                            onCapturePhoto={() =>
-                              onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'camera')
-                            }
-                            onPickPhoto={() =>
-                              onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'gallery')
-                            }
-                            onViewPhoto={(uri) => setViewingPhotoUri(uri)}
-                            onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
-                            excludedFromBill={draft.excludedUnitIds.includes(unit.id)}
-                            onToggleExcluded={
-                              unit.occupancyStatus === 'occupied'
-                                ? () => toggleUnitExcluded(unit.id)
-                                : undefined
-                            }
-                          />
-                        );
-                      })}
                     </View>
                   );
                 })}
 
-                {rootUnits.map((unit) => {
-                  const cfg = configs[unit.id];
-                  const uDraft = draft.unitDrafts[unit.id] ?? {
-                    previousReading: '',
-                    currentReading: '',
-                    fixedAmount: '',
-                    photoUri: null,
-                  };
-                  const line = unitBillsById.get(unit.id);
-                  return (
-                    <MeterRowCard
-                      key={unit.id}
-                      title={unit.name}
-                      subtitle={unit.tenantName}
-                      badgeText={
-                        cfg?.meterMode === 'absorber'
-                          ? 'Absorber'
-                          : cfg?.meterMode === 'submetered'
-                            ? 'Sub-meter'
-                            : cfg?.meterMode
-                      }
-                      occupancyStatus={unit.occupancyStatus}
-                      meterMode={cfg?.meterMode ?? 'submetered'}
-                      unitLabel={result.unitLabel}
-                      draft={uDraft}
-                      computedBaseUsage={line?.baseUsage}
-                      computedRemainderUsage={line?.remainderUsage ?? 0}
-                      computedAmount={line?.amountRounded}
-                      photoUriResolved={resolvePhotoUri(uDraft.photoUri)}
-                      onChangeDraft={(patch) => onPatchUnitDraft(unit.id, patch)}
-                      onCapturePhoto={() =>
-                        onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'camera')
-                      }
-                      onPickPhoto={() =>
-                        onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'gallery')
-                      }
-                       onViewPhoto={(uri) => setViewingPhotoUri(uri)}
-                       onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
-                       excludedFromBill={draft.excludedUnitIds.includes(unit.id)}
-                       onToggleExcluded={
-                         unit.occupancyStatus === 'occupied'
-                           ? () => toggleUnitExcluded(unit.id)
-                           : undefined
-                       }
-                     />
-                  );
-                })}
+                {rootUnits.length > 0 ? (
+                  <View style={styles.floorGroupCard}>
+                    <TouchableOpacity
+                      style={styles.floorGroupHeader}
+                      onPress={() => {
+                        animateLayout();
+                        setCollapsedMeterGroups((prev) => ({
+                          ...prev,
+                          root: !collapsedMeterGroups.root,
+                        }));
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Bottom floor group, ${rootUnits.length} units`}
+                      accessibilityState={{ expanded: !collapsedMeterGroups.root }}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.floorGroupTitle}>
+                          {rootUnits.some((u) => /bottom/i.test(u.name))
+                            ? 'Bottom Floor'
+                            : zones.length > 0
+                              ? 'Other Units'
+                              : 'Building Units'}
+                        </Text>
+                        <Text style={styles.floorGroupSub}>
+                          {rootUnits.length} unit{rootUnits.length === 1 ? '' : 's'}
+                        </Text>
+                      </View>
+                      <AnimatedChevron
+                        expanded={!collapsedMeterGroups.root}
+                        color={COLORS.primaryDark}
+                        size={17}
+                      />
+                    </TouchableOpacity>
+
+                    {!collapsedMeterGroups.root ? (
+                      <View style={styles.floorGroupBody}>
+                        {renderMeterUnitsWithOverflow(rootUnits, 'root', 'Absorber', true)}
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
 
                 <View style={styles.navRow}>
                   <TouchableOpacity
@@ -1475,6 +1577,24 @@ const styles = StyleSheet.create({
     padding: SPACING.lg,
     marginBottom: SPACING.md,
   },
+  cardMonthHeader: {
+    alignItems: 'center',
+    marginBottom: SPACING.sm,
+  },
+  cardMonthPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+  },
+  cardMonthText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+  },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1570,6 +1690,36 @@ const styles = StyleSheet.create({
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   rateInline: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark },
   zoneSection: { marginBottom: SPACING.sm },
+  floorGroupCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.md,
+    marginBottom: SPACING.sm,
+  },
+  floorGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  floorGroupTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+  },
+  floorGroupSub: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  floorGroupBody: {
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
   zoneHeaderPill: {
     backgroundColor: COLORS.primarySoft,
     paddingHorizontal: 10,
@@ -1579,6 +1729,23 @@ const styles = StyleSheet.create({
   },
   zoneHeaderText: {
     fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  overflowCard: {
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 11,
+    marginBottom: SPACING.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  overflowCardText: {
+    fontSize: 13,
     fontWeight: '700',
     color: COLORS.primaryDark,
   },
