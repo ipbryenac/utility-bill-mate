@@ -33,7 +33,7 @@ import {
   resolveMeterPhotoUri,
   shareBackupJsonFile,
 } from "./src/services/mediaStorage";
-import { COLORS, SPACING } from "./src/theme";
+import { COLORS, RADIUS, SPACING } from "./src/theme";
 import type {
   BillingCycleDraft,
   BuildingWorkspace,
@@ -225,7 +225,9 @@ export default function App() {
       try {
         const adapter = await openExpoDatabaseAdapter();
         const instance = new BillingRepository(adapter);
-        await instance.init(true);
+        // Start empty on fresh installs so real users never see demo data.
+        // The sample data remains available from Backup > Reset Demo Data.
+        await instance.init(false);
         if (!mounted) return;
         setRepo(instance);
 
@@ -505,6 +507,32 @@ export default function App() {
             />
           ) : null}
 
+          {activeTab === "compute" && !draft ? (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyStateTitle}>No buildings yet</Text>
+              <Text style={styles.emptyStateText}>
+                Add a building to set up rooms, meters, and start computing
+                monthly bills.
+              </Text>
+              <TouchableOpacity
+                style={styles.emptyStateButton}
+                onPress={() => setActiveTab("buildings")}
+              >
+                <Text style={styles.emptyStateButtonText}>
+                  Add Your First Building
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.emptyStateLink}
+                onPress={() => setActiveTab("backup")}
+              >
+                <Text style={styles.emptyStateLinkText}>
+                  Or load the demo data from Backup
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
           {activeTab === "buildings" ? (
             <BuildingsScreen
               workspaces={workspaces}
@@ -595,9 +623,34 @@ export default function App() {
                 try {
                   const content = await pickBackupJsonContent();
                   if (!content) return;
-                  await repo.restoreBackupJson(content);
-                  await reloadData(repo, { preserveInputs: false });
-                  Alert.alert("Restored", "Backup restored successfully.");
+                  Alert.alert(
+                    "Restore Backup?",
+                    "This replaces all buildings, bills, and payment records on this phone with the selected backup file. Meter photos are not included in the backup. This cannot be undone.",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Restore",
+                        style: "destructive",
+                        onPress: async () => {
+                          try {
+                            await repo.restoreBackupJson(content);
+                            await reloadData(repo, { preserveInputs: false });
+                            Alert.alert(
+                              "Restored",
+                              "Backup restored successfully.",
+                            );
+                          } catch (err) {
+                            Alert.alert(
+                              "Restore Failed",
+                              err instanceof Error
+                                ? err.message
+                                : "Invalid backup file.",
+                            );
+                          }
+                        },
+                      },
+                    ],
+                  );
                 } catch (err) {
                   Alert.alert(
                     "Restore Failed",
@@ -683,6 +736,43 @@ const styles = StyleSheet.create({
   },
   brandTitle: { fontSize: 18, fontWeight: "800", color: COLORS.primaryDark },
   body: { flex: 1, backgroundColor: COLORS.bg },
+  emptyState: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: SPACING.xl,
+  },
+  emptyStateTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: COLORS.text,
+    marginBottom: SPACING.sm,
+  },
+  emptyStateText: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    lineHeight: 20,
+    marginBottom: SPACING.lg,
+  },
+  emptyStateButton: {
+    backgroundColor: COLORS.primary,
+    borderRadius: RADIUS.md,
+    paddingVertical: 13,
+    paddingHorizontal: 24,
+    alignItems: "center",
+  },
+  emptyStateButtonText: {
+    color: COLORS.white,
+    fontWeight: "800",
+    fontSize: 14,
+  },
+  emptyStateLink: { marginTop: SPACING.md, padding: SPACING.xs },
+  emptyStateLinkText: {
+    color: COLORS.primary,
+    fontWeight: "700",
+    fontSize: 13,
+  },
   tabBar: {
     flexDirection: "row",
     backgroundColor: COLORS.card,

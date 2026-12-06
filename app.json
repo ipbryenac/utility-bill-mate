@@ -11,10 +11,12 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.utilitybillmate.app"
+      "bundleIdentifier": "com.utilitybillmate.app",
+      "buildNumber": "1"
     },
     "android": {
       "package": "com.utilitybillmate.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -34,6 +36,15 @@
           "cameraPermission": "Allow Utility Bill-Mate to snap meter photos for monthly bills.",
           "photosPermission": "Allow Utility Bill-Mate to attach meter photos from your gallery.",
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#E6F4FE"
         }
       ]
     ]
