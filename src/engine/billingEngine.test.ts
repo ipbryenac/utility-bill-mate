@@ -427,4 +427,204 @@ describe('calculateBillingCycle', () => {
     assert.equal(sharedResult.totalTenantBillAmount, 390);
     assert.equal(sharedResult.reconciliationVariance, 0);
   });
+
+  it('excludes a submetered unit from this month bill: usage 0, not billable, previous reading preserved', () => {
+    const result = calculateBillingCycle({
+      utilityType: 'electric',
+      billingMonth: '2026-12',
+      mainBillAmount: 4500,
+      mainTotalUsage: 300,
+      landlordDeductionAmount: 0,
+      rateMode: 'derived_from_net_bill',
+      ratePrecision: 'truncate_4',
+      rootRemainderRule: 'landlord_absorbs',
+      nodes: [
+        {
+          kind: 'unit',
+          id: 'prince',
+          name: 'Prince',
+          tenantName: 'Prince',
+          occupancyStatus: 'occupied',
+          meterMode: 'submetered',
+          previousReading: 1699,
+          currentReading: 1739,
+          sharesRemainder: false,
+        },
+        {
+          kind: 'unit',
+          id: 'unit-b',
+          name: 'Unit B',
+          tenantName: 'Future Neighbor',
+          occupancyStatus: 'occupied',
+          meterMode: 'submetered',
+          previousReading: 488,
+          currentReading: null,
+          sharesRemainder: false,
+          excludeFromBill: true,
+        },
+        {
+          kind: 'unit',
+          id: 'sir-dan',
+          name: 'Sir Dan',
+          tenantName: 'Sir Dan',
+          occupancyStatus: 'occupied',
+          meterMode: 'absorber',
+          sharesRemainder: false,
+        },
+      ],
+    });
+
+    const unitB = result.unitBills.find((b) => b.unitId === 'unit-b');
+    assert.ok(unitB, 'Unit B should still produce a bill line');
+    assert.equal(unitB!.excludedFromBill, true);
+    assert.equal(unitB!.isBillableToTenant, false);
+    assert.equal(unitB!.totalUsage, 0);
+    assert.equal(unitB!.amountRounded, 0);
+    assert.equal(unitB!.previousReading, 488);
+    assert.equal(unitB!.currentReading, null);
+    assert.ok(
+      unitB!.notes?.some((n) => n.includes('Not billed this month')),
+      'excluded unit should carry a not-billed note'
+    );
+
+    const prince = result.unitBills.find((b) => b.unitId === 'prince')!;
+    assert.equal(prince.isBillableToTenant, true);
+    assert.equal(prince.excludedFromBill, undefined);
+    assert.equal(prince.totalUsage, 40);
+    assert.equal(prince.amountRounded, 600);
+
+    const sirDan = result.unitBills.find((b) => b.unitId === 'sir-dan')!;
+    assert.equal(sirDan.isBillableToTenant, true);
+    assert.equal(sirDan.excludedFromBill, undefined);
+
+    // Excluded unit contributes nothing to the tenant total.
+    assert.equal(
+      result.unitBills.filter((b) => b.isBillableToTenant).length,
+      2
+    );
+    assert.equal(
+      result.unitBills.filter((b) => b.excludedFromBill).length,
+      1
+    );
+  });
+
+  it('excludes an absorber unit so the minimum share concentrates on the remaining absorber', () => {
+    const baseInput = {
+      utilityType: 'water' as const,
+      billingMonth: '2026-12',
+      mainBillAmount: 490,
+      mainTotalUsage: 24,
+      landlordDeductionAmount: 100,
+      waterMinimumCharge: 175,
+      rateMode: 'derived_from_gross_bill' as const,
+      ratePrecision: 'truncate_4' as const,
+      rootRemainderRule: 'landlord_absorbs' as const,
+    };
+
+    const sirDanNode = {
+      kind: 'unit' as const,
+      id: 'sir-dan',
+      name: 'Bottom Floor',
+      tenantName: 'Sir Dan',
+      occupancyStatus: 'occupied' as const,
+      meterMode: 'submetered' as const,
+      previousReading: 149,
+      currentReading: 161,
+      sharesRemainder: false,
+    };
+
+    // All three included -> baseline (₱25 minimum share each).
+    const allIncluded = calculateBillingCycle({
+      ...baseInput,
+      nodes: [
+        sirDanNode,
+        {
+          kind: 'zone',
+          id: 'upper-floor-water',
+          name: 'Upper Floor (Absorber)',
+          meterMode: 'absorber',
+          remainderRule: 'split_equal',
+          children: [
+            {
+              kind: 'unit',
+              id: 'prince',
+              name: 'Upper Unit A',
+              tenantName: 'Prince',
+              occupancyStatus: 'occupied',
+              meterMode: 'absorber',
+              sharesRemainder: true,
+            },
+            {
+              kind: 'unit',
+              id: 'neighbor',
+              name: 'Upper Unit B',
+              tenantName: 'Future Neighbor',
+              occupancyStatus: 'occupied',
+              meterMode: 'absorber',
+              sharesRemainder: true,
+            },
+          ],
+        },
+      ],
+    });
+
+    assert.equal(allIncluded.totalTenantBillAmount, 390);
+    const princeAll = allIncluded.unitBills.find((b) => b.unitId === 'prince')!;
+    const neighborAll = allIncluded.unitBills.find((b) => b.unitId === 'neighbor')!;
+    assert.equal(princeAll.minimumShareAmount, 25);
+    assert.equal(neighborAll.minimumShareAmount, 25);
+
+    // Unit B excluded -> ₱75 minimum now splits 2 ways (₱37.50 each),
+    // Unit B is not billable with usage 0.
+    const unitBExcluded = calculateBillingCycle({
+      ...baseInput,
+      nodes: [
+        sirDanNode,
+        {
+          kind: 'zone',
+          id: 'upper-floor-water',
+          name: 'Upper Floor (Absorber)',
+          meterMode: 'absorber',
+          remainderRule: 'split_equal',
+          children: [
+            {
+              kind: 'unit',
+              id: 'prince',
+              name: 'Upper Unit A',
+              tenantName: 'Prince',
+              occupancyStatus: 'occupied',
+              meterMode: 'absorber',
+              sharesRemainder: true,
+            },
+            {
+              kind: 'unit',
+              id: 'neighbor',
+              name: 'Upper Unit B',
+              tenantName: 'Future Neighbor',
+              occupancyStatus: 'occupied',
+              meterMode: 'absorber',
+              sharesRemainder: true,
+              excludeFromBill: true,
+            },
+          ],
+        },
+      ],
+    });
+
+    const neighborEx = unitBExcluded.unitBills.find((b) => b.unitId === 'neighbor')!;
+    assert.equal(neighborEx.excludedFromBill, true);
+    assert.equal(neighborEx.isBillableToTenant, false);
+    assert.equal(neighborEx.totalUsage, 0);
+    assert.equal(neighborEx.amountRounded, 0);
+    assert.ok(
+      neighborEx.notes?.some((n) => n.includes('Not billed this month'))
+    );
+
+    const princeEx = unitBExcluded.unitBills.find((b) => b.unitId === 'prince')!;
+    // ₱75 minimum split across Sir Dan + Prince only.
+    assert.equal(princeEx.minimumShareAmount, 37.5);
+
+    assert.equal(unitBExcluded.unitBills.filter((b) => b.excludedFromBill).length, 1);
+    assert.equal(unitBExcluded.unitBills.filter((b) => b.isBillableToTenant).length, 2);
+  });
 });

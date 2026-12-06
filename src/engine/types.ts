@@ -38,6 +38,8 @@ export interface UnitNodeInput extends MeterReadingInput {
   occupancyStatus: OccupancyStatus;
   meterMode: UnitMeterMode;
   sharesRemainder: boolean;
+  /** When true, the unit is occupied but left out of this specific month's bill. */
+  excludeFromBill?: boolean;
 }
 
 export interface ZoneNodeInput extends MeterReadingInput {
@@ -84,6 +86,8 @@ export interface UnitBillLine {
   amountExact: number;
   amountRounded: number;
   isBillableToTenant: boolean;
+  /** True when the unit was intentionally left out of this month's bill. */
+  excludedFromBill?: boolean;
   photoUri: string | null;
   notes: string[];
 }

@@ -78,34 +78,56 @@ function resolveScope(
   for (const node of nodes) {
     if (node.kind === 'unit') {
       if (node.meterMode === 'submetered') {
-        const { usage, prev, curr } = readSubmeterUsage(
-          node.name,
-          node.previousReading,
-          node.currentReading,
-          ctx.warnings
-        );
-        explicitUsages.set(node.id, usage);
-        explicitSum += usage;
-        ctx.unitLines.set(node.id, {
-          unitId: node.id,
-          unitName: node.name,
-          tenantName: node.tenantName ?? null,
-          zoneId: parentZone?.id ?? null,
-          zoneName: parentZone?.name ?? null,
-          occupancyStatus: node.occupancyStatus,
-          meterMode: node.meterMode,
-          previousReading: prev,
-          currentReading: curr,
-          baseUsage: usage,
-          remainderUsage: 0,
-          totalUsage: usage,
-          isBillableToTenant: node.occupancyStatus === 'occupied',
-          photoUri: node.photoUri ?? null,
-          notes:
-            node.occupancyStatus === 'vacant' && usage > 0
-              ? ['Vacant unit registered meter usage (assigned to landlord).']
-              : [],
-        });
+        if (node.excludeFromBill) {
+          // Not yet moved in for this cycle: keep the starting reading, but no usage.
+          ctx.unitLines.set(node.id, {
+            unitId: node.id,
+            unitName: node.name,
+            tenantName: node.tenantName ?? null,
+            zoneId: parentZone?.id ?? null,
+            zoneName: parentZone?.name ?? null,
+            occupancyStatus: node.occupancyStatus,
+            meterMode: node.meterMode,
+            previousReading: node.previousReading ?? null,
+            currentReading: null,
+            baseUsage: 0,
+            remainderUsage: 0,
+            totalUsage: 0,
+            isBillableToTenant: false,
+            excludedFromBill: true,
+            photoUri: node.photoUri ?? null,
+            notes: ['Not billed this month (not yet moved in).'],
+          });
+        } else {
+          const { usage, prev, curr } = readSubmeterUsage(
+            node.name,
+            node.previousReading,
+            node.currentReading,
+            ctx.warnings
+          );
+          explicitUsages.set(node.id, usage);
+          explicitSum += usage;
+          ctx.unitLines.set(node.id, {
+            unitId: node.id,
+            unitName: node.name,
+            tenantName: node.tenantName ?? null,
+            zoneId: parentZone?.id ?? null,
+            zoneName: parentZone?.name ?? null,
+            occupancyStatus: node.occupancyStatus,
+            meterMode: node.meterMode,
+            previousReading: prev,
+            currentReading: curr,
+            baseUsage: usage,
+            remainderUsage: 0,
+            totalUsage: usage,
+            isBillableToTenant: node.occupancyStatus === 'occupied',
+            photoUri: node.photoUri ?? null,
+            notes:
+              node.occupancyStatus === 'vacant' && usage > 0
+                ? ['Vacant unit registered meter usage (assigned to landlord).']
+                : [],
+          });
+        }
       } else if (node.meterMode === 'absorber') {
         absorberNodes.push(node);
       } else {
@@ -125,9 +147,12 @@ function resolveScope(
           remainderUsage: 0,
           totalUsage: 0,
           isBillableToTenant:
-            node.occupancyStatus === 'occupied' && node.meterMode === 'fixed_amount',
+            node.occupancyStatus === 'occupied' &&
+            node.meterMode === 'fixed_amount' &&
+            !node.excludeFromBill,
+          excludedFromBill: node.excludeFromBill || undefined,
           photoUri: node.photoUri ?? null,
-          notes: [],
+          notes: node.excludeFromBill ? ['Not billed this month (not yet moved in).'] : [],
         });
       }
     } else if (node.kind === 'zone') {
@@ -181,7 +206,7 @@ function resolveScope(
   if (absorberNodes.length > 0) {
     const activeAbsorbers = absorberNodes.filter((node) => {
       if (node.kind === 'unit') {
-        return node.occupancyStatus === 'occupied';
+        return node.occupancyStatus === 'occupied' && !node.excludeFromBill;
       }
       return hasOccupiedUnit(node);
     });
@@ -205,10 +230,12 @@ function resolveScope(
           baseUsage: roundTo(assigned, 4),
           remainderUsage: 0,
           totalUsage: roundTo(assigned, 4),
-          isBillableToTenant: node.occupancyStatus === 'occupied',
+          isBillableToTenant: node.occupancyStatus === 'occupied' && !node.excludeFromBill,
+          excludedFromBill: node.excludeFromBill || undefined,
           photoUri: node.photoUri ?? null,
-          notes:
-            node.occupancyStatus === 'vacant' && assigned > 0
+          notes: node.excludeFromBill
+            ? ['Not billed this month (not yet moved in).']
+            : node.occupancyStatus === 'vacant' && assigned > 0
               ? ['Vacant absorber unit usage attributed to landlord.']
               : [],
         });
@@ -327,7 +354,11 @@ export function calculateBillingCycle(input: BillingCalculationInput): BillingCa
 
   const orderedUnits = collectOrderedUnits(input.nodes);
   const fixedUnitTotalAmount = orderedUnits.reduce((sum, unit) => {
-    if (unit.occupancyStatus === 'occupied' && unit.meterMode === 'fixed_amount') {
+    if (
+      unit.occupancyStatus === 'occupied' &&
+      unit.meterMode === 'fixed_amount' &&
+      !unit.excludeFromBill
+    ) {
       return sum + Math.max(0, unit.fixedAmount ?? 0);
     }
     return sum;
@@ -429,7 +460,7 @@ export function calculateBillingCycle(input: BillingCalculationInput): BillingCa
   }
 
   const unitBills: UnitBillLine[] = allLines.map((line) => {
-    if (line.meterMode === 'fixed_amount' && line.occupancyStatus === 'occupied') {
+    if (line.meterMode === 'fixed_amount' && line.isBillableToTenant) {
       const unitInput = orderedUnits.find((u) => u.id === line.unitId);
       const fixedAmt = Math.max(0, unitInput?.fixedAmount ?? 0);
       return {

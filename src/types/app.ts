@@ -91,6 +91,8 @@ export interface BillingCycleDraft {
   rootRemainderRule: RemainderSplitRule;
   zoneDrafts: Record<string, MeterDraftEntry>;
   unitDrafts: Record<string, MeterDraftEntry>;
+  /** Units that are occupied in Buildings but left out of this specific month's bill. */
+  excludedUnitIds: string[];
 }
 
 export interface SavedBillingCycleRecord {

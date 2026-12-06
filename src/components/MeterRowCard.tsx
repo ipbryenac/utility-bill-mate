@@ -3,6 +3,7 @@ import {
   Alert,
   Image,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -30,6 +31,8 @@ interface MeterRowCardProps {
   onViewPhoto: (uri: string) => void;
   onRemovePhoto: () => void;
   photoUriResolved?: string | null;
+  excludedFromBill?: boolean;
+  onToggleExcluded?: () => void;
 }
 
 export function MeterRowCard({
@@ -49,8 +52,11 @@ export function MeterRowCard({
   onViewPhoto,
   onRemovePhoto,
   photoUriResolved,
+  excludedFromBill = false,
+  onToggleExcluded,
 }: MeterRowCardProps) {
   const isVacant = occupancyStatus === 'vacant';
+  const isExcluded = excludedFromBill;
   const showSubmeterInputs = meterMode === 'submetered';
 
   const openPhotoMenu = () => {
@@ -72,7 +78,7 @@ export function MeterRowCard({
   };
 
   return (
-    <View style={[styles.card, isVacant && styles.cardVacant]}>
+    <View style={[styles.card, isVacant && styles.cardVacant, isExcluded && styles.cardExcluded]}>
       <View style={styles.headerRow}>
         <View style={styles.titleBlock}>
           <Text style={[styles.title, isVacant && styles.textMuted]} numberOfLines={1}>
@@ -82,7 +88,11 @@ export function MeterRowCard({
         </View>
 
         <View style={styles.rightHeader}>
-          {isVacant ? (
+          {isExcluded ? (
+            <View style={[styles.badge, styles.badgeExcluded]}>
+              <Text style={styles.badgeExcludedText}>NOT BILLED</Text>
+            </View>
+          ) : isVacant ? (
             <View style={[styles.badge, styles.badgeVacant]}>
               <Text style={styles.badgeVacantText}>VACANT</Text>
             </View>
@@ -119,7 +129,7 @@ export function MeterRowCard({
         </View>
       </View>
 
-      {showSubmeterInputs ? (
+      {showSubmeterInputs && !isExcluded ? (
         <View style={styles.inputsRow}>
           <View style={styles.inputBox}>
             <Text style={styles.inputLabel}>Previous</Text>
@@ -157,7 +167,7 @@ export function MeterRowCard({
         </View>
       ) : null}
 
-      {meterMode === 'absorber' ? (
+      {meterMode === 'absorber' && !isExcluded ? (
         <View style={styles.infoBanner}>
           <Text style={styles.infoText}>
             Auto-calculated share:{' '}
@@ -168,7 +178,7 @@ export function MeterRowCard({
         </View>
       ) : null}
 
-      {meterMode === 'fixed_amount' ? (
+      {meterMode === 'fixed_amount' && !isExcluded ? (
         <View style={styles.inputsRow}>
           <View style={styles.inputBox}>
             <Text style={styles.inputLabel}>Fixed Charge (₱)</Text>
@@ -189,24 +199,50 @@ export function MeterRowCard({
         <Text style={styles.noneText}>Not billed for this utility.</Text>
       ) : null}
 
-      {(computedRemainderUsage > 0 || (computedAmount !== undefined && computedAmount !== null)) && (
-        <View style={styles.footerRow}>
-          <Text style={styles.footerMeta}>
-            {computedRemainderUsage > 0
-              ? `+ ${computedRemainderUsage} ${unitLabel} shared hallway`
-              : ''}
+      {isExcluded ? (
+        <View style={styles.excludedBanner}>
+          <Text style={styles.excludedText}>
+            Not included in this bill. Previous reading{' '}
+            <Text style={styles.bold}>{draft.previousReading || '—'}</Text> kept for next month.
           </Text>
-          {computedAmount !== undefined && computedAmount !== null ? (
-            <Text style={styles.amountDue}>
-              {isVacant ? 'Vacant: ' : ''}₱
-              {computedAmount.toLocaleString('en-PH', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </Text>
-          ) : null}
         </View>
-      )}
+      ) : null}
+
+      {!isExcluded &&
+        (computedRemainderUsage > 0 ||
+          (computedAmount !== undefined && computedAmount !== null)) && (
+          <View style={styles.footerRow}>
+            <Text style={styles.footerMeta}>
+              {computedRemainderUsage > 0
+                ? `+ ${computedRemainderUsage} ${unitLabel} shared hallway`
+                : ''}
+            </Text>
+            {computedAmount !== undefined && computedAmount !== null ? (
+              <Text style={styles.amountDue}>
+                {isVacant ? 'Vacant: ' : ''}₱
+                {computedAmount.toLocaleString('en-PH', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </Text>
+            ) : null}
+          </View>
+        )}
+
+      {onToggleExcluded ? (
+        <View style={styles.toggleRow}>
+          <Text style={styles.toggleLabel}>Include in this bill</Text>
+          <Switch
+            value={!isExcluded}
+            onValueChange={onToggleExcluded}
+            trackColor={{ false: COLORS.borderStrong, true: COLORS.primarySoft }}
+            thumbColor={isExcluded ? COLORS.textMuted : COLORS.primary}
+            accessibilityRole="switch"
+            accessibilityLabel={`Include ${title} in this bill`}
+            accessibilityState={{ checked: !isExcluded }}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -223,6 +259,11 @@ const styles = StyleSheet.create({
   cardVacant: {
     backgroundColor: COLORS.vacantBg,
     borderStyle: 'dashed',
+  },
+  cardExcluded: {
+    backgroundColor: COLORS.warningSoft,
+    borderStyle: 'dashed',
+    borderColor: COLORS.warning,
   },
   headerRow: {
     flexDirection: 'row',
@@ -265,6 +306,16 @@ const styles = StyleSheet.create({
   },
   badgeVacant: {
     backgroundColor: COLORS.border,
+  },
+  badgeExcluded: {
+    backgroundColor: COLORS.warningSoft,
+    borderWidth: 1,
+    borderColor: COLORS.warning,
+  },
+  badgeExcludedText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.warning,
   },
   badgeText: {
     fontSize: 11,
@@ -379,5 +430,30 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: COLORS.primaryDark,
+  },
+  excludedBanner: {
+    backgroundColor: COLORS.card,
+    borderRadius: RADIUS.sm,
+    padding: SPACING.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  excludedText: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+  },
+  toggleRow: {
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  toggleLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
   },
 });

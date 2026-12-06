@@ -251,6 +251,11 @@ export function HistoryScreen({
               const cycleSnaps = (snapshotsByCycle.get(cycle.id) ?? []).filter(
                 (s) => s.isBillable
               );
+              const excludedSnaps = (snapshotsByCycle.get(cycle.id) ?? []).filter((s) => {
+                if (s.isBillable) return false;
+                const matchedLine = cycle.result.unitBills.find((b) => b.unitId === s.unitId);
+                return matchedLine?.excludedFromBill ?? false;
+              });
               const cycleUnpaidCount = cycleSnaps.filter(
                 (s) => s.paymentStatus === 'unpaid'
               ).length;
@@ -406,6 +411,22 @@ export function HistoryScreen({
                           </View>
                         );
                       })}
+
+                      {excludedSnaps.map((snap) => (
+                        <View key={snap.id} style={styles.snapRowExcluded}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.snapTenantExcluded}>
+                              {snap.tenantName || snap.unitName} ({snap.unitName})
+                            </Text>
+                            <Text style={styles.snapDetailExcluded}>
+                              Not billed this month • Not yet moved in
+                            </Text>
+                          </View>
+                          <View style={styles.badgeExcluded}>
+                            <Text style={styles.badgeExcludedText}>NOT BILLED</Text>
+                          </View>
+                        </View>
+                      ))}
 
                       <View style={styles.enlargedFooter}>
                         <TouchableOpacity
@@ -897,6 +918,30 @@ const styles = StyleSheet.create({
     marginTop: SPACING.sm,
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  snapRowExcluded: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingTop: SPACING.sm,
+    marginTop: SPACING.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    opacity: 0.85,
+  },
+  snapTenantExcluded: { fontSize: 14, fontWeight: '700', color: COLORS.textMuted },
+  snapDetailExcluded: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, fontStyle: 'italic' },
+  badgeExcluded: {
+    backgroundColor: COLORS.warningSoft,
+    borderWidth: 1,
+    borderColor: COLORS.warning,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  badgeExcludedText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.warning,
   },
   snapTenant: { fontSize: 14, fontWeight: '700', color: COLORS.text },
   snapDetail: { fontSize: 12, color: COLORS.textSecondary, marginTop: 2 },

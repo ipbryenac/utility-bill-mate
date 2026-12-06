@@ -68,6 +68,7 @@ export function createDraftFromWorkspace(
     rootRemainderRule: settings.rootRemainderRule,
     zoneDrafts,
     unitDrafts,
+    excludedUnitIds: [],
   };
 }
 
@@ -215,13 +216,17 @@ export function createDraftForMonth(
     rootRemainderRule: saved.rootRemainderRule,
     zoneDrafts,
     unitDrafts,
+    excludedUnitIds: saved.result.unitBills
+      .filter((line) => line.excludedFromBill)
+      .map((line) => line.unitId),
   };
 }
 
 function buildUnitNode(
   unit: BuildingWorkspace['units'][number],
   cfg: UnitUtilityConfigRecord | undefined,
-  draft: MeterDraftEntry | undefined
+  draft: MeterDraftEntry | undefined,
+  excludedUnitIds: ReadonlySet<string>
 ): UnitNodeInput {
   const meterMode = cfg?.meterMode ?? 'submetered';
   return {
@@ -232,6 +237,7 @@ function buildUnitNode(
     occupancyStatus: unit.occupancyStatus,
     meterMode,
     sharesRemainder: cfg?.sharesRemainder ?? true,
+    excludeFromBill: excludedUnitIds.has(unit.id) || undefined,
     previousReading: parseOptionalNumber(draft?.previousReading),
     currentReading: parseOptionalNumber(draft?.currentReading),
     fixedAmount: parseOptionalNumber(draft?.fixedAmount) ?? cfg?.fixedAmount ?? 0,
@@ -253,9 +259,10 @@ export function buildCalculationInput(
   }
 
   const rootUnits: UnitNodeInput[] = [];
+  const excludedUnitIds = new Set(draft.excludedUnitIds ?? []);
   for (const unit of workspace.units) {
     const cfg = configs[unit.id];
-    const unitNode = buildUnitNode(unit, cfg, draft.unitDrafts[unit.id]);
+    const unitNode = buildUnitNode(unit, cfg, draft.unitDrafts[unit.id], excludedUnitIds);
     if (cfg?.zoneId && zonesById.has(cfg.zoneId)) {
       zoneChildren.get(cfg.zoneId)!.push(unitNode);
     } else {

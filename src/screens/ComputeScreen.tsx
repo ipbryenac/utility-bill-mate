@@ -223,6 +223,7 @@ export function ComputeScreen({
     !isSavedMonth &&
     (draft.mainBillAmount.trim() !== '' ||
       draft.mainTotalUsage.trim() !== '' ||
+      draft.excludedUnitIds.length > 0 ||
       Object.values(draft.unitDrafts).some((entry) => entry.currentReading.trim() !== '') ||
       Object.values(draft.zoneDrafts).some((entry) => entry.currentReading.trim() !== ''));
 
@@ -404,6 +405,15 @@ export function ComputeScreen({
     setReceiptModal({
       title: `${line.tenantName || line.unitName} — Receipt`,
       text,
+    });
+  };
+
+  const toggleUnitExcluded = (unitId: string) => {
+    const isExcluded = draft.excludedUnitIds.includes(unitId);
+    onPatchDraft({
+      excludedUnitIds: isExcluded
+        ? draft.excludedUnitIds.filter((id) => id !== unitId)
+        : [...draft.excludedUnitIds, unitId],
     });
   };
 
@@ -1009,6 +1019,12 @@ export function ComputeScreen({
                             }
                             onViewPhoto={(uri) => setViewingPhotoUri(uri)}
                             onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
+                            excludedFromBill={draft.excludedUnitIds.includes(unit.id)}
+                            onToggleExcluded={
+                              unit.occupancyStatus === 'occupied'
+                                ? () => toggleUnitExcluded(unit.id)
+                                : undefined
+                            }
                           />
                         );
                       })}
@@ -1052,9 +1068,15 @@ export function ComputeScreen({
                       onPickPhoto={() =>
                         onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'gallery')
                       }
-                      onViewPhoto={(uri) => setViewingPhotoUri(uri)}
-                      onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
-                    />
+                       onViewPhoto={(uri) => setViewingPhotoUri(uri)}
+                       onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
+                       excludedFromBill={draft.excludedUnitIds.includes(unit.id)}
+                       onToggleExcluded={
+                         unit.occupancyStatus === 'occupied'
+                           ? () => toggleUnitExcluded(unit.id)
+                           : undefined
+                       }
+                     />
                   );
                 })}
 
@@ -1153,6 +1175,22 @@ export function ComputeScreen({
                       </View>
                     </View>
                   ))}
+
+                {result.unitBills.some((line) => line.excludedFromBill) ? (
+                  <View style={styles.excludedCard}>
+                    <Text style={styles.excludedCardTitle}>Not billed this month</Text>
+                    {result.unitBills
+                      .filter((line) => line.excludedFromBill)
+                      .map((line) => (
+                        <View key={line.unitId} style={styles.excludedRow}>
+                          <Text style={styles.excludedRowText}>
+                            {line.tenantName || line.unitName} ({line.unitName})
+                          </Text>
+                          <Text style={styles.excludedRowAmount}>Not yet moved in</Text>
+                        </View>
+                      ))}
+                  </View>
+                ) : null}
 
                 <View style={styles.reconcileCard}>
                   <Text style={styles.reconcileTitle}>Reconciliation Check</Text>
@@ -1559,6 +1597,36 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     padding: SPACING.md,
     marginBottom: SPACING.sm,
+  },
+  excludedCard: {
+    backgroundColor: COLORS.warningSoft,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.warning,
+    padding: SPACING.md,
+    marginBottom: SPACING.sm,
+  },
+  excludedCardTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.warning,
+    marginBottom: SPACING.xs,
+  },
+  excludedRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 2,
+  },
+  excludedRowText: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    flex: 1,
+  },
+  excludedRowAmount: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.warning,
   },
   billTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   billTenant: { fontSize: 16, fontWeight: '800', color: COLORS.text },

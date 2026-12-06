@@ -154,6 +154,7 @@ export default function App() {
           ...prev,
           zoneDrafts: mergedZoneDrafts,
           unitDrafts: mergedUnitDrafts,
+          excludedUnitIds: prev.excludedUnitIds,
         };
       });
     },
