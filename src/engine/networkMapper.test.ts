@@ -6,7 +6,9 @@ import {
   buildCalculationInput,
   createDraftForMonth,
   createDraftFromWorkspace,
+  findNextUnsavedMonth,
   findPreviousSavedCycle,
+  shiftMonth,
 } from './networkMapper.ts';
 import { buildDefaultSeedPayload } from '../db/seedData.ts';
 import type { BuildingWorkspace } from '../types/app.ts';
@@ -183,5 +185,39 @@ describe('networkMapper + seed presets', () => {
     assert.equal(janDraft.unitDrafts['unit-main-prince'].previousReading, '1739');
     assert.equal(janDraft.unitDrafts['unit-main-neighbor'].previousReading, '454');
     assert.equal(janDraft.zoneDrafts['zone-main-elec-upper'].previousReading, '1120');
+  });
+
+  it('lands on the earliest unsaved month >= current month per building & utility', () => {
+    assert.equal(shiftMonth('2026-12', 1), '2027-01');
+    assert.equal(shiftMonth('2027-01', -1), '2026-12');
+
+    const seed = buildDefaultSeedPayload('2026-12-01T00:00:00.000Z');
+    const decElec = {
+      ...seed.savedCycles[0],
+      id: 'cycle-dec-elec',
+      billingMonth: '2026-12',
+    };
+    const janElec = {
+      ...seed.savedCycles[0],
+      id: 'cycle-jan-elec',
+      billingMonth: '2027-01',
+    };
+    const cycles = [...seed.savedCycles, decElec, janElec];
+
+    // Electric has Dec 2026 and Jan 2027 saved -> lands on Feb 2027
+    assert.equal(
+      findNextUnsavedMonth(cycles, 'bldg-main-residence', 'electric', '2026-12'),
+      '2027-02'
+    );
+    // Water only has Nov 2026 saved -> lands on Dec 2026 (current month)
+    assert.equal(
+      findNextUnsavedMonth(cycles, 'bldg-main-residence', 'water', '2026-12'),
+      '2026-12'
+    );
+    // Empty building lands directly on current month
+    assert.equal(
+      findNextUnsavedMonth(cycles, 'bldg-other-units', 'electric', '2026-12'),
+      '2026-12'
+    );
   });
 });

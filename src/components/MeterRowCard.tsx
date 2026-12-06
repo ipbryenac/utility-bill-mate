@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import type { OccupancyStatus, UnitMeterMode, ZoneMeterMode } from '../engine/types';
+import { ArrowRight, Camera } from 'lucide-react-native';
 import { COLORS, RADIUS, SPACING } from '../theme';
 import type { MeterDraftEntry } from '../types/app';
 
@@ -101,7 +102,7 @@ export function MeterRowCard({
               {photoUriResolved ? (
                 <Image source={{ uri: photoUriResolved }} style={styles.camThumb} />
               ) : (
-                <Text style={styles.camIcon}>📷</Text>
+                <Camera size={18} color={COLORS.primary} strokeWidth={2.2} />
               )}
             </TouchableOpacity>
           ) : null}
@@ -121,7 +122,9 @@ export function MeterRowCard({
               onChangeText={(text) => onChangeDraft({ previousReading: text })}
             />
           </View>
-          <Text style={styles.arrow}>→</Text>
+          <View style={styles.arrowIcon}>
+            <ArrowRight size={15} color={COLORS.textMuted} strokeWidth={2.4} />
+          </View>
           <View style={styles.inputBox}>
             <Text style={styles.inputLabel}>Current</Text>
             <TextInput
@@ -271,9 +274,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  camIcon: {
-    fontSize: 16,
-  },
   camThumb: {
     width: '100%',
     height: '100%',
@@ -307,9 +307,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
     borderColor: COLORS.primary,
   },
-  arrow: {
-    fontSize: 16,
-    color: COLORS.textMuted,
+  arrowIcon: {
     paddingBottom: 10,
   },
   usagePill: {

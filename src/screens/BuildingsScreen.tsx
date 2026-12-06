@@ -16,7 +16,10 @@ import type {
   UtilityType,
   ZoneMeterMode,
 } from '../engine/types';
+import { Droplets, Zap } from 'lucide-react-native';
+import { AnimatedChevron } from '../components/AnimatedChevron';
 import { COLORS, RADIUS, SPACING } from '../theme';
+import { animateLayout } from '../utils/layoutAnimation';
 import type {
   BuildingUtilitySettingsRecord,
   BuildingWorkspace,
@@ -85,6 +88,10 @@ export function BuildingsScreen({
   const [newZoneRule, setNewZoneRule] = useState<RemainderSplitRule>('split_equal');
 
   const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
+  const [roomsExpanded, setRoomsExpanded] = useState(false);
+  const [expandedUnitId, setExpandedUnitId] = useState<string | null>(null);
+  const [zonesExpanded, setZonesExpanded] = useState(false);
+  const [expandedZoneId, setExpandedZoneId] = useState<string | null>(null);
 
   const handleCreateBuilding = async () => {
     if (!newBldgName.trim()) {
@@ -155,7 +162,11 @@ export function BuildingsScreen({
             <TouchableOpacity
               key={ws.building.id}
               style={[styles.chip, active && styles.chipActive]}
-              onPress={() => onSelectBuilding(ws.building.id)}
+              onPress={() => {
+                setExpandedUnitId(null);
+                setExpandedZoneId(null);
+                onSelectBuilding(ws.building.id);
+              }}
             >
               <Text style={[styles.chipText, active && styles.chipTextActive]}>
                 {ws.building.name}
@@ -230,142 +241,283 @@ export function BuildingsScreen({
             </View>
           </View>
 
-          {/* Units Section */}
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Rooms & Tenants ({workspace.units.length})</Text>
-            <TouchableOpacity style={styles.smallAddBtn} onPress={() => setShowAddUnit(true)}>
-              <Text style={styles.smallAddText}>+ Add Room</Text>
-            </TouchableOpacity>
-          </View>
+          {/* Rooms & Tenants Collapsible Dropdown */}
+          <TouchableOpacity
+            style={[styles.dropdownHeaderCard, roomsExpanded && styles.dropdownHeaderCardOpen]}
+            onPress={() => {
+              animateLayout();
+              setRoomsExpanded((prev) => !prev);
+              setExpandedUnitId(null);
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sectionTitle}>
+                Rooms & Tenants ({workspace.units.length})
+              </Text>
+              <Text style={styles.dropdownSub}>
+                {workspace.units.filter((u) => u.occupancyStatus === 'occupied').length} Occupied •{' '}
+                {workspace.units.filter((u) => u.occupancyStatus !== 'occupied').length} Vacant • Tap
+                to {roomsExpanded ? 'hide' : 'view'}
+              </Text>
+            </View>
+            <AnimatedChevron expanded={roomsExpanded} color={COLORS.primaryDark} />
+          </TouchableOpacity>
 
-          {workspace.units.map((unit) => {
-            const elecCfg = workspace.unitConfigs.electric[unit.id];
-            const waterCfg = workspace.unitConfigs.water[unit.id];
-            const isOccupied = unit.occupancyStatus === 'occupied';
-
-            return (
-              <View key={unit.id} style={styles.card}>
-                <View style={styles.unitTopRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.unitTitle}>{unit.name}</Text>
-                    <Text style={styles.unitSub}>
-                      {unit.tenantName || 'No tenant'}
-                      {unit.monthlyRent > 0 ? ` • Rent ₱${unit.monthlyRent}` : ''}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={[styles.statusPill, isOccupied ? styles.statusOccupied : styles.statusVacant]}
-                    onPress={() =>
-                      onUpdateUnit({
-                        ...unit,
-                        occupancyStatus: isOccupied ? 'vacant' : 'occupied',
-                      })
-                    }
-                  >
-                    <Text
-                      style={[
-                        styles.statusPillText,
-                        isOccupied ? styles.statusOccupiedText : styles.statusVacantText,
-                      ]}
-                    >
-                      {isOccupied ? 'Occupied' : 'Vacant'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.metaGrid}>
-                  <Text style={styles.metaLine}>
-                    ⚡ Electric: {elecCfg?.meterMode ?? 'submetered'}
-                    {elecCfg?.lastReading !== null && elecCfg?.lastReading !== undefined
-                      ? ` (Last: ${elecCfg.lastReading})`
-                      : ''}
-                    {elecCfg?.sharesRemainder ? ' • Splits zone remainder' : ''}
-                  </Text>
-                  <Text style={styles.metaLine}>
-                    💧 Water: {waterCfg?.meterMode ?? 'submetered'}
-                    {waterCfg?.lastReading !== null && waterCfg?.lastReading !== undefined
-                      ? ` (Last: ${waterCfg.lastReading})`
-                      : ''}
-                    {waterCfg?.sharesRemainder ? ' • Splits zone remainder' : ''}
-                  </Text>
-                </View>
-
-                <View style={styles.unitActions}>
-                  <TouchableOpacity
-                    style={styles.editBtn}
-                    onPress={() => setEditingUnitId(unit.id)}
-                  >
-                    <Text style={styles.editBtnText}>Edit Room / Meter Setup</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() =>
-                      Alert.alert('Remove Room', `Delete ${unit.name}?`, [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Delete',
-                          style: 'destructive',
-                          onPress: () => onDeleteUnit(unit.id),
-                        },
-                      ])
-                    }
-                  >
-                    <Text style={styles.dangerText}>Remove</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            );
-          })}
-
-          {/* Zones Section */}
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Floor / Meter Zones</Text>
-            <TouchableOpacity style={styles.smallAddBtn} onPress={() => setShowAddZone(true)}>
-              <Text style={styles.smallAddText}>+ Add Zone</Text>
-            </TouchableOpacity>
-          </View>
-
-          {(['electric', 'water'] as const).map((utility) =>
-            workspace.zones[utility].map((zone) => (
-              <View key={zone.id} style={styles.card}>
-                <View style={styles.unitTopRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.unitTitle}>
-                      {utility === 'electric' ? '⚡' : '💧'} {zone.name}
-                    </Text>
-                    <Text style={styles.unitSub}>
-                      Mode: {zone.meterMode} • Remainder: {zone.remainderRule.replace('_', ' ')}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() =>
-                      onUpdateZone({
-                        ...zone,
-                        meterMode: zone.meterMode === 'submetered' ? 'absorber' : 'submetered',
-                      })
-                    }
-                    style={styles.smallToggleBtn}
-                  >
-                    <Text style={styles.smallToggleText}>Switch Mode</Text>
-                  </TouchableOpacity>
-                </View>
-                <TouchableOpacity
-                  style={{ marginTop: 8, alignSelf: 'flex-end' }}
-                  onPress={() =>
-                    Alert.alert('Delete Zone', `Remove zone "${zone.name}"? Rooms will stay intact.`, [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Delete',
-                        style: 'destructive',
-                        onPress: () => onDeleteZone(zone.id),
-                      },
-                    ])
-                  }
-                >
-                  <Text style={styles.dangerText}>Delete Zone</Text>
+          {roomsExpanded ? (
+            <View style={styles.dropdownBody}>
+              <View style={styles.dropdownToolbar}>
+                <Text style={styles.toolbarHint}>Tap a room card to enlarge</Text>
+                <TouchableOpacity style={styles.smallAddBtn} onPress={() => setShowAddUnit(true)}>
+                  <Text style={styles.smallAddText}>+ Add Room</Text>
                 </TouchableOpacity>
               </View>
-            ))
-          )}
+
+              {workspace.units.length === 0 ? (
+                <Text style={styles.emptyDropdownText}>No rooms yet. Tap + Add Room above.</Text>
+              ) : (
+                workspace.units.map((unit) => {
+                  const elecCfg = workspace.unitConfigs.electric[unit.id];
+                  const waterCfg = workspace.unitConfigs.water[unit.id];
+                  const isOccupied = unit.occupancyStatus === 'occupied';
+                  const isEnlarged = expandedUnitId === unit.id;
+
+                  return (
+                    <View
+                      key={unit.id}
+                      style={[styles.card, isEnlarged && styles.enlargedCard]}
+                    >
+                      <TouchableOpacity
+                        style={styles.unitTopRow}
+                        onPress={() => {
+                          animateLayout();
+                          setExpandedUnitId(isEnlarged ? null : unit.id);
+                        }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.unitTitle, isEnlarged && styles.enlargedTitle]}>
+                            {unit.name}
+                          </Text>
+                          <Text style={styles.unitSub}>
+                            {unit.tenantName || 'No tenant'}
+                            {unit.monthlyRent > 0 ? ` • Rent ₱${unit.monthlyRent}` : ''}
+                          </Text>
+                        </View>
+                        <View style={styles.rightCluster}>
+                          <View
+                            style={[
+                              styles.statusPill,
+                              isOccupied ? styles.statusOccupied : styles.statusVacant,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.statusPillText,
+                                isOccupied ? styles.statusOccupiedText : styles.statusVacantText,
+                              ]}
+                            >
+                              {isOccupied ? 'Occupied' : 'Vacant'}
+                            </Text>
+                          </View>
+                          <AnimatedChevron expanded={isEnlarged} size={16} />
+                        </View>
+                      </TouchableOpacity>
+
+                      {isEnlarged ? (
+                        <>
+                          <View style={styles.metaGrid}>
+                            <View style={styles.metaRow}>
+                              <Zap size={13} color={COLORS.electric} strokeWidth={2.4} />
+                              <Text style={styles.metaLine}>
+                                Electric: {elecCfg?.meterMode ?? 'submetered'}
+                                {elecCfg?.lastReading !== null && elecCfg?.lastReading !== undefined
+                                  ? ` (Last: ${elecCfg.lastReading})`
+                                  : ''}
+                                {elecCfg?.sharesRemainder ? ' • Splits zone remainder' : ''}
+                              </Text>
+                            </View>
+                            <View style={styles.metaRow}>
+                              <Droplets size={13} color={COLORS.water} strokeWidth={2.4} />
+                              <Text style={styles.metaLine}>
+                                Water: {waterCfg?.meterMode ?? 'submetered'}
+                                {waterCfg?.lastReading !== null && waterCfg?.lastReading !== undefined
+                                  ? ` (Last: ${waterCfg.lastReading})`
+                                  : ''}
+                                {waterCfg?.sharesRemainder ? ' • Splits zone remainder' : ''}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <TouchableOpacity
+                            style={[
+                              styles.statusChangerBtn,
+                              isOccupied ? styles.statusOccupied : styles.statusVacant,
+                            ]}
+                            onPress={() =>
+                              onUpdateUnit({
+                                ...unit,
+                                occupancyStatus: isOccupied ? 'vacant' : 'occupied',
+                              })
+                            }
+                          >
+                            <Text
+                              style={[
+                                styles.statusChangerText,
+                                isOccupied ? styles.statusOccupiedText : styles.statusVacantText,
+                              ]}
+                            >
+                              Status: {isOccupied ? 'Occupied' : 'Vacant'} (1-Tap to Switch to{' '}
+                              {isOccupied ? 'Vacant' : 'Occupied'})
+                            </Text>
+                          </TouchableOpacity>
+
+                          <View style={styles.enlargedActionsRow}>
+                            <TouchableOpacity
+                              style={styles.editBtn}
+                              onPress={() => setEditingUnitId(unit.id)}
+                            >
+                              <Text style={styles.editBtnText}>Edit</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.addInlineBtn}
+                              onPress={() => setShowAddUnit(true)}
+                            >
+                              <Text style={styles.addInlineBtnText}>+ Add</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.deleteInlineBtn}
+                              onPress={() =>
+                                Alert.alert('Remove Room', `Delete ${unit.name}?`, [
+                                  { text: 'Cancel', style: 'cancel' },
+                                  {
+                                    text: 'Delete',
+                                    style: 'destructive',
+                                    onPress: () => onDeleteUnit(unit.id),
+                                  },
+                                ])
+                              }
+                            >
+                              <Text style={styles.dangerText}>Delete</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </>
+                      ) : null}
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          ) : null}
+
+          {/* Zones Collapsible Dropdown */}
+          <TouchableOpacity
+            style={[styles.dropdownHeaderCard, zonesExpanded && styles.dropdownHeaderCardOpen]}
+            onPress={() => {
+              animateLayout();
+              setZonesExpanded((prev) => !prev);
+              setExpandedZoneId(null);
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sectionTitle}>
+                Floor / Meter Zones (
+                {workspace.zones.electric.length + workspace.zones.water.length})
+              </Text>
+              <Text style={styles.dropdownSub}>
+                Shared floor meters & remainder zones • Tap to {zonesExpanded ? 'hide' : 'view'}
+              </Text>
+            </View>
+            <AnimatedChevron expanded={zonesExpanded} color={COLORS.primaryDark} />
+          </TouchableOpacity>
+
+          {zonesExpanded ? (
+            <View style={styles.dropdownBody}>
+              <View style={styles.dropdownToolbar}>
+                <Text style={styles.toolbarHint}>Tap a zone to enlarge actions</Text>
+                <TouchableOpacity style={styles.smallAddBtn} onPress={() => setShowAddZone(true)}>
+                  <Text style={styles.smallAddText}>+ Add Zone</Text>
+                </TouchableOpacity>
+              </View>
+
+              {(['electric', 'water'] as const).map((utility) =>
+                workspace.zones[utility].map((zone) => {
+                  const isEnlarged = expandedZoneId === zone.id;
+                  return (
+                    <View
+                      key={zone.id}
+                      style={[styles.card, isEnlarged && styles.enlargedCard]}
+                    >
+                      <TouchableOpacity
+                        style={styles.unitTopRow}
+                        onPress={() => {
+                          animateLayout();
+                          setExpandedZoneId(isEnlarged ? null : zone.id);
+                        }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <View style={styles.unitTitleRow}>
+                            {utility === 'electric' ? (
+                              <Zap size={15} color={COLORS.electric} strokeWidth={2.4} />
+                            ) : (
+                              <Droplets size={15} color={COLORS.water} strokeWidth={2.4} />
+                            )}
+                            <Text style={[styles.unitTitle, isEnlarged && styles.enlargedTitle]}>
+                              {zone.name}
+                            </Text>
+                          </View>
+                          <Text style={styles.unitSub}>
+                            Mode: {zone.meterMode} • Remainder: {zone.remainderRule.replace('_', ' ')}
+                          </Text>
+                        </View>
+                        <AnimatedChevron expanded={isEnlarged} size={16} />
+                      </TouchableOpacity>
+
+                      {isEnlarged ? (
+                        <View style={styles.enlargedActionsRow}>
+                          <TouchableOpacity
+                            style={styles.smallToggleBtn}
+                            onPress={() =>
+                              onUpdateZone({
+                                ...zone,
+                                meterMode:
+                                  zone.meterMode === 'submetered' ? 'absorber' : 'submetered',
+                              })
+                            }
+                          >
+                            <Text style={styles.smallToggleText}>Switch Mode</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.addInlineBtn}
+                            onPress={() => setShowAddZone(true)}
+                          >
+                            <Text style={styles.addInlineBtnText}>+ Add Zone</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.deleteInlineBtn}
+                            onPress={() =>
+                              Alert.alert(
+                                'Delete Zone',
+                                `Remove zone "${zone.name}"? Rooms will stay intact.`,
+                                [
+                                  { text: 'Cancel', style: 'cancel' },
+                                  {
+                                    text: 'Delete',
+                                    style: 'destructive',
+                                    onPress: () => onDeleteZone(zone.id),
+                                  },
+                                ]
+                              )
+                            }
+                          >
+                            <Text style={styles.dangerText}>Delete</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          ) : null}
         </>
       ) : null}
 
@@ -446,7 +598,14 @@ export function BuildingsScreen({
                   style={[styles.pillChoice, newZoneUtility === u && styles.pillChoiceActive]}
                   onPress={() => setNewZoneUtility(u)}
                 >
-                  <Text>{u === 'electric' ? '⚡ Electric' : '💧 Water'}</Text>
+                  <View style={styles.pillContentRow}>
+                    {u === 'electric' ? (
+                      <Zap size={13} color={COLORS.electric} strokeWidth={2.4} />
+                    ) : (
+                      <Droplets size={13} color={COLORS.water} strokeWidth={2.4} />
+                    )}
+                    <Text>{u === 'electric' ? 'Electric' : 'Water'}</Text>
+                  </View>
                 </TouchableOpacity>
               ))}
             </View>
@@ -613,7 +772,10 @@ function EditUnitModal({
             <Switch value={occupied} onValueChange={setOccupied} />
           </View>
 
-          <Text style={styles.subHeader}>⚡ Electric Setup</Text>
+          <View style={styles.subHeaderRow}>
+            <Zap size={15} color={COLORS.electric} strokeWidth={2.5} />
+            <Text style={styles.subHeader}>Electric Setup</Text>
+          </View>
           <View style={styles.pillRow}>
             {(['submetered', 'absorber', 'fixed_amount', 'none'] as UnitMeterMode[]).map((m) => (
               <TouchableOpacity
@@ -664,7 +826,10 @@ function EditUnitModal({
             </>
           ) : null}
 
-          <Text style={styles.subHeader}>💧 Water Setup</Text>
+          <View style={styles.subHeaderRow}>
+            <Droplets size={15} color={COLORS.water} strokeWidth={2.5} />
+            <Text style={styles.subHeader}>Water Setup</Text>
+          </View>
           <View style={styles.pillRow}>
             {(['submetered', 'absorber', 'fixed_amount', 'none'] as UnitMeterMode[]).map((m) => (
               <TouchableOpacity
@@ -799,6 +964,103 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.sm,
   },
   sectionTitle: { fontSize: 16, fontWeight: '800', color: COLORS.text },
+  dropdownHeaderCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.md,
+    marginTop: SPACING.sm,
+    marginBottom: SPACING.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dropdownHeaderCardOpen: {
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+  },
+  dropdownSub: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  chevron: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+    marginLeft: SPACING.sm,
+  },
+  dropdownBody: {
+    marginBottom: SPACING.sm,
+  },
+  dropdownToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.xs,
+    paddingHorizontal: 2,
+  },
+  toolbarHint: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    fontWeight: '600',
+  },
+  emptyDropdownText: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    paddingVertical: SPACING.md,
+  },
+  enlargedCard: {
+    borderColor: COLORS.primary,
+    borderWidth: 1.5,
+    padding: SPACING.lg,
+  },
+  enlargedTitle: {
+    fontSize: 17,
+  },
+  rightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  statusChangerBtn: {
+    marginTop: SPACING.md,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+  },
+  statusChangerText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  enlargedActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    marginTop: SPACING.md,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  addInlineBtn: {
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.sm,
+  },
+  addInlineBtnText: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  deleteInlineBtn: {
+    marginLeft: 'auto',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
   smallAddBtn: {
     backgroundColor: COLORS.primarySoft,
     paddingHorizontal: 12,
@@ -807,6 +1069,7 @@ const styles = StyleSheet.create({
   },
   smallAddText: { color: COLORS.primaryDark, fontWeight: '700', fontSize: 12 },
   unitTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  unitTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   unitTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text },
   unitSub: { fontSize: 13, color: COLORS.textSecondary, marginTop: 2 },
   statusPill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: RADIUS.pill },
@@ -816,7 +1079,8 @@ const styles = StyleSheet.create({
   statusOccupiedText: { color: COLORS.success },
   statusVacantText: { color: COLORS.vacantText },
   metaGrid: { marginTop: SPACING.sm, gap: 3 },
-  metaLine: { fontSize: 12, color: COLORS.textSecondary },
+  metaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 5 },
+  metaLine: { fontSize: 12, color: COLORS.textSecondary, flex: 1 },
   unitActions: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -830,8 +1094,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.cardMuted,
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: RADIUS.sm,
   },
   editBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
@@ -859,12 +1123,17 @@ const styles = StyleSheet.create({
   },
   modalTitle: { fontSize: 18, fontWeight: '800', color: COLORS.text, marginBottom: SPACING.md },
   modalLabel: { fontSize: 12, fontWeight: '700', color: COLORS.textSecondary, marginBottom: 4 },
+  subHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: SPACING.md,
+    marginBottom: SPACING.xs,
+  },
   subHeader: {
     fontSize: 14,
     fontWeight: '800',
     color: COLORS.primaryDark,
-    marginTop: SPACING.md,
-    marginBottom: SPACING.xs,
   },
   modalInput: {
     backgroundColor: COLORS.cardMuted,
@@ -892,6 +1161,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.cardMuted,
   },
   pillChoiceActive: { backgroundColor: COLORS.primarySoft, borderColor: COLORS.primary },
+  pillContentRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   pillText: { fontSize: 12, fontWeight: '600', color: COLORS.text },
   modalBtns: {
     flexDirection: 'row',

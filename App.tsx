@@ -10,11 +10,13 @@ import {
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { BookOpen, Building, Calculator, Database } from "lucide-react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { openExpoDatabaseAdapter } from "./src/db/expoDb";
 import { BillingRepository } from "./src/db/repository";
 import {
   createDraftForMonth,
+  findNextUnsavedMonth,
   findPreviousSavedCycle,
   findSavedCycle,
 } from "./src/engine/networkMapper";
@@ -41,6 +43,12 @@ import type {
 } from "./src/types/app";
 
 type AppTab = "compute" | "buildings" | "history" | "backup";
+
+type TabIcon = React.ComponentType<{
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}>;
 
 function getCurrentMonthString(): string {
   const now = new Date();
@@ -182,14 +190,23 @@ export default function App() {
       setSelectedBuildingId(nextBldgId);
 
       const util = opts?.targetUtility ?? draft?.utilityType ?? "electric";
+      const preserve = opts?.preserveInputs ?? true;
       const month =
-        opts?.targetMonth ?? draft?.billingMonth ?? getCurrentMonthString();
+        opts?.targetMonth ??
+        (preserve
+          ? (draft?.billingMonth ?? getCurrentMonthString())
+          : findNextUnsavedMonth(
+              cycleList,
+              nextBldgId,
+              util,
+              getCurrentMonthString(),
+            ));
       syncDraftWithWorkspace(
         wsList,
         nextBldgId,
         util,
         month,
-        opts?.preserveInputs ?? true,
+        preserve,
         cycleList,
       );
     },
@@ -226,11 +243,17 @@ export default function App() {
         const firstId = wsList[0]?.building.id ?? "";
         setSelectedBuildingId(firstId);
         if (wsList[0]) {
+          const landingMonth = findNextUnsavedMonth(
+            cycleList,
+            firstId,
+            "electric",
+            getCurrentMonthString(),
+          );
           setDraft(
             createDraftForMonth(
               wsList[0],
               "electric",
-              getCurrentMonthString(),
+              landingMonth,
               cycleList,
             ),
           );
@@ -256,12 +279,34 @@ export default function App() {
   const handleSelectBuilding = (buildingId: string) => {
     setSelectedBuildingId(buildingId);
     const util = draft?.utilityType ?? "electric";
-    const month = draft?.billingMonth ?? getCurrentMonthString();
-    syncDraftWithWorkspace(workspaces, buildingId, util, month, false);
+    const landingMonth = findNextUnsavedMonth(
+      cycles,
+      buildingId,
+      util,
+      getCurrentMonthString(),
+    );
+    syncDraftWithWorkspace(workspaces, buildingId, util, landingMonth, false);
   };
 
   const handleSelectUtility = (utilityType: UtilityType) => {
-    const month = draft?.billingMonth ?? getCurrentMonthString();
+    const isBlankUnsavedDraft =
+      !draft ||
+      (!findSavedCycle(
+        cycles,
+        selectedBuildingId,
+        draft.utilityType,
+        draft.billingMonth,
+      ) &&
+        draft.mainBillAmount.trim() === "" &&
+        draft.mainTotalUsage.trim() === "");
+    const month = isBlankUnsavedDraft
+      ? findNextUnsavedMonth(
+          cycles,
+          selectedBuildingId,
+          utilityType,
+          getCurrentMonthString(),
+        )
+      : draft.billingMonth;
     syncDraftWithWorkspace(
       workspaces,
       selectedBuildingId,
@@ -401,6 +446,7 @@ export default function App() {
                   draft.billingMonth,
                 ) ?? null
               }
+              savedCycles={cycles}
               onSelectBuilding={handleSelectBuilding}
               onSelectUtility={handleSelectUtility}
               onChangeMonth={(nextMonth) =>
@@ -575,12 +621,12 @@ export default function App() {
         <View style={styles.tabBar}>
           {(
             [
-              ["compute", "Compute", "🧮"],
-              ["buildings", "Buildings", "🏢"],
-              ["history", "History", "📒"],
-              ["backup", "Backup", "💾"],
-            ] as Array<[AppTab, string, string]>
-          ).map(([tab, label, icon]) => {
+              ["compute", "Compute", Calculator],
+              ["buildings", "Buildings", Building],
+              ["history", "History", BookOpen],
+              ["backup", "Backup", Database],
+            ] as Array<[AppTab, string, TabIcon]>
+          ).map(([tab, label, Icon]) => {
             const active = activeTab === tab;
             return (
               <TouchableOpacity
@@ -588,7 +634,11 @@ export default function App() {
                 style={[styles.tabBtn, active && styles.tabBtnActive]}
                 onPress={() => setActiveTab(tab)}
               >
-                <Text style={styles.tabIcon}>{icon}</Text>
+                <Icon
+                  size={19}
+                  color={active ? COLORS.primaryDark : COLORS.textMuted}
+                  strokeWidth={active ? 2.6 : 2}
+                />
                 <Text
                   style={[styles.tabLabel, active && styles.tabLabelActive]}
                 >
@@ -647,7 +697,6 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   tabBtnActive: {},
-  tabIcon: { fontSize: 17 },
   tabLabel: {
     fontSize: 11,
     fontWeight: "600",

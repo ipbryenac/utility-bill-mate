@@ -2,6 +2,7 @@ import type {
   BillingCalculationInput,
   BillingNodeInput,
   UnitNodeInput,
+  UtilityType,
   ZoneNodeInput,
 } from '../engine/types.ts';
 import type {
@@ -70,10 +71,19 @@ export function createDraftFromWorkspace(
   };
 }
 
+export function shiftMonth(yyyyMm: string, delta: number): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(yyyyMm.trim());
+  if (!match) return yyyyMm;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1 + delta, 1);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
 export function findSavedCycle(
   savedCycles: SavedBillingCycleRecord[],
   buildingId: string,
-  utilityType: 'electric' | 'water',
+  utilityType: UtilityType,
   billingMonth: string
 ): SavedBillingCycleRecord | undefined {
   return savedCycles.find(
@@ -82,6 +92,24 @@ export function findSavedCycle(
       c.utilityType === utilityType &&
       c.billingMonth === billingMonth
   );
+}
+
+/** Returns the earliest month >= startMonth that does not yet have a saved cycle. */
+export function findNextUnsavedMonth(
+  savedCycles: SavedBillingCycleRecord[],
+  buildingId: string,
+  utilityType: UtilityType,
+  startMonth: string,
+  maxLookaheadMonths = 24
+): string {
+  let candidate = startMonth;
+  for (let i = 0; i < maxLookaheadMonths; i += 1) {
+    if (!findSavedCycle(savedCycles, buildingId, utilityType, candidate)) {
+      return candidate;
+    }
+    candidate = shiftMonth(candidate, 1);
+  }
+  return candidate;
 }
 
 export function findPreviousSavedCycle(

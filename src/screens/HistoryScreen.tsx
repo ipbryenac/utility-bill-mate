@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { PhotoViewerModal } from '../components/PhotoViewerModal';
 import { ReceiptPreviewModal } from '../components/ReceiptPreviewModal';
+import { CircleCheck, ChevronUp, Droplets, Zap } from 'lucide-react-native';
+import type { UtilityType } from '../engine/types';
 import {
   formatCombinedTenantStatement,
   formatMonthLabel,
@@ -17,7 +19,9 @@ import {
   formatRate,
   formatTenantUtilityReceipt,
 } from '../engine/receiptFormatter';
+import { AnimatedChevron } from '../components/AnimatedChevron';
 import { COLORS, RADIUS, SPACING } from '../theme';
+import { animateLayout } from '../utils/layoutAnimation';
 import type {
   BuildingWorkspace,
   PaymentStatus,
@@ -43,16 +47,30 @@ export function HistoryScreen({
   resolvePhotoUri,
 }: HistoryScreenProps) {
   const [filterBuildingId, setFilterBuildingId] = useState<string>('all');
+  const [electricExpanded, setElectricExpanded] = useState(false);
+  const [waterExpanded, setWaterExpanded] = useState(false);
+  const [expandedCycleId, setExpandedCycleId] = useState<string | null>(null);
+  const [expandedCombinedKey, setExpandedCombinedKey] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'cycles' | 'combined'>('cycles');
   const [viewingPhoto, setViewingPhoto] = useState<string | null>(null);
   const [receiptModal, setReceiptModal] = useState<{ title: string; text: string } | null>(null);
 
-  const filteredCycles = useMemo(
+  const buildingCycles = useMemo(
     () =>
       filterBuildingId === 'all'
         ? cycles
         : cycles.filter((c) => c.buildingId === filterBuildingId),
     [cycles, filterBuildingId]
+  );
+
+  const electricCycles = useMemo(
+    () => buildingCycles.filter((c) => c.utilityType === 'electric'),
+    [buildingCycles]
+  );
+
+  const waterCycles = useMemo(
+    () => buildingCycles.filter((c) => c.utilityType === 'water'),
+    [buildingCycles]
   );
 
   const snapshotsByCycle = useMemo(() => {
@@ -120,23 +138,331 @@ export function HistoryScreen({
     );
   }, [cycles, snapshots, workspaces, filterBuildingId]);
 
-  const totalUnpaid = useMemo(() => {
-    const validCycleIds = new Set(filteredCycles.map((c) => c.id));
-    return snapshots
-      .filter(
-        (s) =>
-          validCycleIds.has(s.cycleId) &&
-          s.isBillable &&
-          s.paymentStatus === 'unpaid'
-      )
-      .reduce((sum, s) => sum + s.amountDue, 0);
-  }, [snapshots, filteredCycles]);
+  const unpaidTotals = useMemo(() => {
+    const validCycleIds = new Set(buildingCycles.map((c) => c.id));
+    let electric = 0;
+    let water = 0;
+    for (const s of snapshots) {
+      if (!validCycleIds.has(s.cycleId) || !s.isBillable || s.paymentStatus !== 'unpaid') {
+        continue;
+      }
+      if (s.utilityType === 'electric') electric += s.amountDue;
+      else water += s.amountDue;
+    }
+    return {
+      electric,
+      water,
+      all: electric + water,
+    };
+  }, [snapshots, buildingCycles]);
+
+  const focusedUtility: 'all' | UtilityType =
+    viewMode === 'cycles' && electricExpanded && !waterExpanded
+      ? 'electric'
+      : viewMode === 'cycles' && waterExpanded && !electricExpanded
+        ? 'water'
+        : 'all';
+
+  const bannerLabel =
+    focusedUtility === 'electric'
+      ? 'Outstanding Unpaid Electric Bills'
+      : focusedUtility === 'water'
+        ? 'Outstanding Unpaid Water Bills'
+        : 'Outstanding Unpaid Utility Bills';
+  const bannerAmount = unpaidTotals[focusedUtility];
+
+  const renderUtilityDropdown = (utility: UtilityType) => {
+    const isElectric = utility === 'electric';
+    const isExpanded = isElectric ? electricExpanded : waterExpanded;
+    const toggleSection = () => {
+      animateLayout();
+      if (isElectric) setElectricExpanded((prev) => !prev);
+      else setWaterExpanded((prev) => !prev);
+      setExpandedCycleId(null);
+    };
+    const sectionCycles = isElectric ? electricCycles : waterCycles;
+    const sectionUnpaid = isElectric ? unpaidTotals.electric : unpaidTotals.water;
+
+    return (
+      <View key={utility} style={styles.sectionBlock}>
+        <TouchableOpacity
+          style={[
+            styles.utilityDropdownHeader,
+            isExpanded &&
+              (isElectric ? styles.utilityDropdownHeaderElec : styles.utilityDropdownHeaderWater),
+          ]}
+          onPress={toggleSection}
+        >
+          <View style={{ flex: 1 }}>
+            <View style={styles.utilityTitleRow}>
+              {isElectric ? (
+                <Zap size={16} color={COLORS.electric} strokeWidth={2.5} />
+              ) : (
+                <Droplets size={16} color={COLORS.water} strokeWidth={2.5} />
+              )}
+              <Text style={styles.utilityDropdownTitle}>
+                {isElectric ? 'Electric Bills' : 'Water Bills'} ({sectionCycles.length})
+              </Text>
+            </View>
+            <Text style={styles.utilityDropdownSub}>
+              {sectionUnpaid > 0
+                ? `Unpaid: ${formatPeso(sectionUnpaid)} • Tap to ${isExpanded ? 'hide' : 'view'}`
+                : `All paid • Tap to ${isExpanded ? 'hide' : 'view'}`}
+            </Text>
+          </View>
+          <View style={styles.rightCluster}>
+            <View
+              style={[
+                styles.sectionStatusPill,
+                sectionUnpaid > 0 ? styles.unpaidBadge : styles.paidBadge,
+              ]}
+            >
+              {sectionUnpaid > 0 ? (
+                <Text style={[styles.sectionStatusText, styles.unpaidText]}>
+                  {formatPeso(sectionUnpaid)}
+                </Text>
+              ) : (
+                <View style={styles.statusPillContent}>
+                  <CircleCheck size={12} color={COLORS.success} strokeWidth={2.8} />
+                  <Text style={[styles.sectionStatusText, styles.paidText]}>Paid</Text>
+                </View>
+              )}
+            </View>
+            <AnimatedChevron expanded={isExpanded} size={17} />
+          </View>
+        </TouchableOpacity>
+
+        {isExpanded ? (
+          <>
+            <View style={styles.sectionToolbar}>
+              <Text style={styles.sectionHint}>Tap a month card to view tenant bills</Text>
+            </View>
+            {sectionCycles.length === 0 ? (
+              <Text style={styles.emptySectionText}>
+                No saved {isElectric ? 'electric' : 'water'} billing months yet.
+              </Text>
+            ) : (
+              sectionCycles.map((cycle) => {
+              const cycleSnaps = (snapshotsByCycle.get(cycle.id) ?? []).filter(
+                (s) => s.isBillable
+              );
+              const cycleUnpaidCount = cycleSnaps.filter(
+                (s) => s.paymentStatus === 'unpaid'
+              ).length;
+              const cycleUnpaidSum = cycleSnaps
+                .filter((s) => s.paymentStatus === 'unpaid')
+                .reduce((sum, s) => sum + s.amountDue, 0);
+              const isEnlarged = expandedCycleId === cycle.id;
+
+              return (
+                <View
+                  key={cycle.id}
+                  style={[styles.card, isEnlarged && styles.enlargedCard]}
+                >
+                  <TouchableOpacity
+                    style={styles.cardHeader}
+                    onPress={() => {
+                      animateLayout();
+                      setExpandedCycleId(isEnlarged ? null : cycle.id);
+                    }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.cycleTitle, isEnlarged && styles.enlargedTitle]}>
+                        {formatMonthLabel(cycle.billingMonth)} • {cycle.buildingName}
+                      </Text>
+                      <Text style={styles.cycleSub}>
+                        Main {formatPeso(cycle.mainBillAmount)} / {cycle.mainTotalUsage}{' '}
+                        {cycle.result.unitLabel}
+                        {isEnlarged ? ` • Rate ${formatRate(cycle.effectiveRate)}` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.rightCluster}>
+                      <View
+                        style={[
+                          styles.sectionStatusPill,
+                          cycleUnpaidCount > 0 ? styles.unpaidBadge : styles.paidBadge,
+                        ]}
+                      >
+                        {cycleUnpaidCount > 0 ? (
+                          <Text style={[styles.sectionStatusText, styles.unpaidText]}>
+                            {cycleUnpaidCount} Unpaid ({formatPeso(cycleUnpaidSum)})
+                          </Text>
+                        ) : (
+                          <View style={styles.statusPillContent}>
+                            <CircleCheck size={12} color={COLORS.success} strokeWidth={2.8} />
+                            <Text style={[styles.sectionStatusText, styles.paidText]}>Paid</Text>
+                          </View>
+                        )}
+                      </View>
+                      <AnimatedChevron expanded={isEnlarged} size={15} />
+                    </View>
+                  </TouchableOpacity>
+
+                  {isEnlarged ? (
+                    <>
+                      {cycleSnaps.map((snap) => {
+                        const resolvedPhoto = resolvePhotoUri(snap.photoUri);
+                        const isPaid = snap.paymentStatus === 'paid';
+                        const matchedLine = cycle.result.unitBills.find(
+                          (b) => b.unitId === snap.unitId
+                        );
+
+                        return (
+                          <View key={snap.id} style={styles.snapRow}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.snapTenant}>
+                                {snap.tenantName || snap.unitName} ({snap.unitName})
+                              </Text>
+                              <Text style={styles.snapDetail}>
+                                {snap.previousReading !== null && snap.currentReading !== null
+                                  ? `${snap.previousReading} → ${snap.currentReading} • `
+                                  : ''}
+                                {snap.totalUsage} {cycle.result.unitLabel} ={' '}
+                                <Text style={styles.bold}>{formatPeso(snap.amountDue)}</Text>
+                              </Text>
+                              {resolvedPhoto ? (
+                                <TouchableOpacity
+                                  style={styles.photoTag}
+                                  onPress={() => setViewingPhoto(resolvedPhoto)}
+                                >
+                                  <Image source={{ uri: resolvedPhoto }} style={styles.miniThumb} />
+                                  <Text style={styles.photoTagText}>View Meter Photo</Text>
+                                </TouchableOpacity>
+                              ) : null}
+                            </View>
+
+                            <View style={styles.snapActions}>
+                              <TouchableOpacity
+                                style={[
+                                  styles.payBadge,
+                                  isPaid ? styles.paidBadge : styles.unpaidBadge,
+                                ]}
+                                onPress={() =>
+                                  onTogglePayment(snap.id, isPaid ? 'unpaid' : 'paid')
+                                }
+                              >
+                                {isPaid ? (
+                                  <>
+                                    <CircleCheck
+                                      size={12}
+                                      color={COLORS.success}
+                                      strokeWidth={2.8}
+                                    />
+                                    <Text style={[styles.payBadgeText, styles.paidText]}>
+                                      Paid
+                                    </Text>
+                                  </>
+                                ) : (
+                                  <Text style={[styles.payBadgeText, styles.unpaidText]}>
+                                    Unpaid
+                                  </Text>
+                                )}
+                              </TouchableOpacity>
+
+                              {matchedLine ? (
+                                <TouchableOpacity
+                                  onPress={() =>
+                                    setReceiptModal({
+                                      title: `${snap.tenantName || snap.unitName} — Receipt`,
+                                      text: formatTenantUtilityReceipt(
+                                        cycle.buildingName,
+                                        cycle.result,
+                                        matchedLine
+                                      ),
+                                    })
+                                  }
+                                >
+                                  <Text style={styles.shareLink}>Share</Text>
+                                </TouchableOpacity>
+                              ) : null}
+                            </View>
+                          </View>
+                        );
+                      })}
+
+                      <View style={styles.enlargedFooter}>
+                        <TouchableOpacity
+                          onPress={() => {
+                            animateLayout();
+                            setExpandedCycleId(null);
+                          }}
+                          style={styles.minimizeBtn}
+                        >
+                          <ChevronUp size={13} color={COLORS.textSecondary} strokeWidth={2.6} />
+                          <Text style={styles.minimizeBtnText}>Minimize</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() =>
+                            Alert.alert('Delete Month', 'Remove this saved billing record?', [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Delete',
+                                style: 'destructive',
+                                onPress: () => onDeleteCycle(cycle.id),
+                              },
+                            ])
+                          }
+                        >
+                          <Text style={styles.deleteText}>Delete Month</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </>
+                  ) : null}
+                </View>
+              );
+            })
+            )}
+          </>
+        ) : null}
+      </View>
+    );
+  };
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.summaryBanner}>
-        <Text style={styles.bannerTitle}>Outstanding Unpaid Utility Bills</Text>
-        <Text style={styles.bannerAmount}>{formatPeso(totalUnpaid)}</Text>
+        <View style={styles.bannerTopRow}>
+          <Text style={styles.bannerTitle}>{bannerLabel}</Text>
+          <Text style={styles.bannerAmount}>{formatPeso(bannerAmount)}</Text>
+        </View>
+        <View style={styles.bannerBreakdownRow}>
+          <TouchableOpacity
+            style={[
+              styles.bannerBreakPill,
+              focusedUtility === 'electric' && styles.bannerBreakPillActive,
+            ]}
+            onPress={() => {
+              setViewMode('cycles');
+              setElectricExpanded(true);
+              setWaterExpanded(false);
+              setExpandedCycleId(null);
+            }}
+          >
+            <View style={styles.bannerBreakContent}>
+              <Zap size={12} color={COLORS.white} strokeWidth={2.5} />
+              <Text style={styles.bannerBreakText}>
+                Electric: {formatPeso(unpaidTotals.electric)}
+              </Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.bannerBreakPill,
+              focusedUtility === 'water' && styles.bannerBreakPillActive,
+            ]}
+            onPress={() => {
+              setViewMode('cycles');
+              setElectricExpanded(false);
+              setWaterExpanded(true);
+              setExpandedCycleId(null);
+            }}
+          >
+            <View style={styles.bannerBreakContent}>
+              <Droplets size={12} color={COLORS.white} strokeWidth={2.5} />
+              <Text style={styles.bannerBreakText}>Water: {formatPeso(unpaidTotals.water)}</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Building filter */}
@@ -171,7 +497,10 @@ export function HistoryScreen({
       <View style={styles.modeTabs}>
         <TouchableOpacity
           style={[styles.modeTab, viewMode === 'cycles' && styles.modeTabActive]}
-          onPress={() => setViewMode('cycles')}
+          onPress={() => {
+            animateLayout();
+            setViewMode('cycles');
+          }}
         >
           <Text style={[styles.modeTabText, viewMode === 'cycles' && styles.modeTabTextActive]}>
             By Utility Bill
@@ -179,7 +508,10 @@ export function HistoryScreen({
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.modeTab, viewMode === 'combined' && styles.modeTabActive]}
-          onPress={() => setViewMode('combined')}
+          onPress={() => {
+            animateLayout();
+            setViewMode('combined');
+          }}
         >
           <Text style={[styles.modeTabText, viewMode === 'combined' && styles.modeTabTextActive]}>
             Combined Tenant Statements
@@ -188,116 +520,10 @@ export function HistoryScreen({
       </View>
 
       {viewMode === 'cycles' ? (
-        filteredCycles.length === 0 ? (
-          <Text style={styles.emptyText}>No saved billing months yet.</Text>
-        ) : (
-          filteredCycles.map((cycle) => {
-            const cycleSnaps = snapshotsByCycle.get(cycle.id) ?? [];
-            const isElectric = cycle.utilityType === 'electric';
-
-            return (
-              <View key={cycle.id} style={styles.card}>
-                <View style={styles.cardHeader}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.cycleTitle}>
-                      {isElectric ? '⚡' : '💧'} {cycle.buildingName}
-                    </Text>
-                    <Text style={styles.cycleSub}>
-                      {formatMonthLabel(cycle.billingMonth)} • Main {formatPeso(cycle.mainBillAmount)} /{' '}
-                      {cycle.mainTotalUsage} {cycle.result.unitLabel} • Rate{' '}
-                      {formatRate(cycle.effectiveRate)}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() =>
-                      Alert.alert('Delete Month', 'Remove this saved billing record?', [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Delete',
-                          style: 'destructive',
-                          onPress: () => onDeleteCycle(cycle.id),
-                        },
-                      ])
-                    }
-                  >
-                    <Text style={styles.deleteText}>Delete</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {cycleSnaps
-                  .filter((s) => s.isBillable)
-                  .map((snap) => {
-                    const resolvedPhoto = resolvePhotoUri(snap.photoUri);
-                    const isPaid = snap.paymentStatus === 'paid';
-                    const matchedLine = cycle.result.unitBills.find(
-                      (b) => b.unitId === snap.unitId
-                    );
-
-                    return (
-                      <View key={snap.id} style={styles.snapRow}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.snapTenant}>
-                            {snap.tenantName || snap.unitName} ({snap.unitName})
-                          </Text>
-                          <Text style={styles.snapDetail}>
-                            {snap.previousReading !== null && snap.currentReading !== null
-                              ? `${snap.previousReading} → ${snap.currentReading} • `
-                              : ''}
-                            {snap.totalUsage} {cycle.result.unitLabel} ={' '}
-                            <Text style={styles.bold}>{formatPeso(snap.amountDue)}</Text>
-                          </Text>
-                          {resolvedPhoto ? (
-                            <TouchableOpacity
-                              style={styles.photoTag}
-                              onPress={() => setViewingPhoto(resolvedPhoto)}
-                            >
-                              <Image source={{ uri: resolvedPhoto }} style={styles.miniThumb} />
-                              <Text style={styles.photoTagText}>View Meter Photo</Text>
-                            </TouchableOpacity>
-                          ) : null}
-                        </View>
-
-                        <View style={styles.snapActions}>
-                          <TouchableOpacity
-                            style={[styles.payBadge, isPaid ? styles.paidBadge : styles.unpaidBadge]}
-                            onPress={() =>
-                              onTogglePayment(snap.id, isPaid ? 'unpaid' : 'paid')
-                            }
-                          >
-                            <Text
-                              style={[
-                                styles.payBadgeText,
-                                isPaid ? styles.paidText : styles.unpaidText,
-                              ]}
-                            >
-                              {isPaid ? '✓ Paid' : 'Unpaid'}
-                            </Text>
-                          </TouchableOpacity>
-
-                          {matchedLine ? (
-                            <TouchableOpacity
-                              onPress={() =>
-                                setReceiptModal({
-                                  title: `${snap.tenantName || snap.unitName} — Receipt`,
-                                  text: formatTenantUtilityReceipt(
-                                    cycle.buildingName,
-                                    cycle.result,
-                                    matchedLine
-                                  ),
-                                })
-                              }
-                            >
-                              <Text style={styles.shareLink}>Share</Text>
-                            </TouchableOpacity>
-                          ) : null}
-                        </View>
-                      </View>
-                    );
-                  })}
-              </View>
-            );
-          })
-        )
+        <View>
+          {renderUtilityDropdown('electric')}
+          {renderUtilityDropdown('water')}
+        </View>
       ) : combinedStatements.length === 0 ? (
         <Text style={styles.emptyText}>Save Electric and/or Water bills to see combined statements.</Text>
       ) : (
@@ -305,6 +531,7 @@ export function HistoryScreen({
           const electricAmount = item.electric?.snap.amountDue ?? 0;
           const waterAmount = item.water?.snap.amountDue ?? 0;
           const total = item.monthlyRent + electricAmount + waterAmount;
+          const isEnlarged = expandedCombinedKey === item.key;
 
           const electricLine = item.electric?.cycle.result.unitBills.find(
             (b) => b.unitId === item.unitId
@@ -314,8 +541,14 @@ export function HistoryScreen({
           );
 
           return (
-            <View key={item.key} style={styles.card}>
-              <View style={styles.cardHeader}>
+            <View key={item.key} style={[styles.card, isEnlarged && styles.enlargedCard]}>
+              <TouchableOpacity
+                style={styles.cardHeader}
+                onPress={() => {
+                  animateLayout();
+                  setExpandedCombinedKey(isEnlarged ? null : item.key);
+                }}
+              >
                 <View style={{ flex: 1 }}>
                   <Text style={styles.cycleTitle}>
                     {item.tenantName || item.unitName} ({item.unitName})
@@ -324,50 +557,63 @@ export function HistoryScreen({
                     {item.buildingName} • {formatMonthLabel(item.billingMonth)}
                   </Text>
                 </View>
-                <Text style={styles.combinedTotal}>{formatPeso(total)}</Text>
-              </View>
-
-              {item.monthlyRent > 0 ? (
-                <Text style={styles.combinedLine}>Rent: {formatPeso(item.monthlyRent)}</Text>
-              ) : null}
-              {item.electric ? (
-                <Text style={styles.combinedLine}>
-                  ⚡ Electric ({item.electric.snap.totalUsage} kWh): {formatPeso(electricAmount)} (
-                  {item.electric.snap.paymentStatus})
-                </Text>
-              ) : null}
-              {item.water ? (
-                <Text style={styles.combinedLine}>
-                  💧 Water ({item.water.snap.totalUsage} m³): {formatPeso(waterAmount)} (
-                  {item.water.snap.paymentStatus})
-                </Text>
-              ) : null}
-
-              <TouchableOpacity
-                style={styles.shareCombinedBtn}
-                onPress={() =>
-                  setReceiptModal({
-                    title: `${item.tenantName || item.unitName} — Full Statement`,
-                    text: formatCombinedTenantStatement({
-                      buildingName: item.buildingName,
-                      billingMonth: item.billingMonth,
-                      unitName: item.unitName,
-                      tenantName: item.tenantName,
-                      monthlyRent: item.monthlyRent,
-                      electric:
-                        item.electric && electricLine
-                          ? { result: item.electric.cycle.result, line: electricLine }
-                          : null,
-                      water:
-                        item.water && waterLine
-                          ? { result: item.water.cycle.result, line: waterLine }
-                          : null,
-                    }),
-                  })
-                }
-              >
-                <Text style={styles.shareCombinedText}>Preview & Share Combined Statement</Text>
+                <View style={styles.rightCluster}>
+                  <Text style={styles.combinedTotal}>{formatPeso(total)}</Text>
+                  <AnimatedChevron expanded={isEnlarged} size={15} />
+                </View>
               </TouchableOpacity>
+
+              {isEnlarged ? (
+                <>
+                  {item.monthlyRent > 0 ? (
+                    <Text style={styles.combinedLine}>Rent: {formatPeso(item.monthlyRent)}</Text>
+                  ) : null}
+                  {item.electric ? (
+                    <View style={styles.combinedLineRow}>
+                      <Zap size={13} color={COLORS.electric} strokeWidth={2.4} />
+                      <Text style={styles.combinedLine}>
+                        Electric ({item.electric.snap.totalUsage} kWh):{' '}
+                        {formatPeso(electricAmount)} ({item.electric.snap.paymentStatus})
+                      </Text>
+                    </View>
+                  ) : null}
+                  {item.water ? (
+                    <View style={styles.combinedLineRow}>
+                      <Droplets size={13} color={COLORS.water} strokeWidth={2.4} />
+                      <Text style={styles.combinedLine}>
+                        Water ({item.water.snap.totalUsage} m³): {formatPeso(waterAmount)} (
+                        {item.water.snap.paymentStatus})
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  <TouchableOpacity
+                    style={styles.shareCombinedBtn}
+                    onPress={() =>
+                      setReceiptModal({
+                        title: `${item.tenantName || item.unitName} — Full Statement`,
+                        text: formatCombinedTenantStatement({
+                          buildingName: item.buildingName,
+                          billingMonth: item.billingMonth,
+                          unitName: item.unitName,
+                          tenantName: item.tenantName,
+                          monthlyRent: item.monthlyRent,
+                          electric:
+                            item.electric && electricLine
+                              ? { result: item.electric.cycle.result, line: electricLine }
+                              : null,
+                          water:
+                            item.water && waterLine
+                              ? { result: item.water.cycle.result, line: waterLine }
+                              : null,
+                        }),
+                      })
+                    }
+                  >
+                    <Text style={styles.shareCombinedText}>Preview & Share Combined Statement</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
             </View>
           );
         })
@@ -392,12 +638,39 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.md,
     padding: SPACING.md,
     marginBottom: SPACING.md,
+  },
+  bannerTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
   bannerTitle: { color: COLORS.primarySoft, fontWeight: '700', fontSize: 13 },
   bannerAmount: { color: COLORS.white, fontWeight: '800', fontSize: 20 },
+  bannerBreakdownRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+    marginTop: SPACING.sm,
+  },
+  bannerBreakPill: {
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+  },
+  bannerBreakPillActive: {
+    backgroundColor: 'rgba(255,255,255,0.28)',
+  },
+  bannerBreakText: {
+    color: COLORS.white,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  bannerBreakContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   chipsRow: { marginBottom: SPACING.sm },
   chip: {
     backgroundColor: COLORS.card,
@@ -424,6 +697,111 @@ const styles = StyleSheet.create({
   modeTabActive: { backgroundColor: COLORS.primarySoft, borderColor: COLORS.primary },
   modeTabText: { fontSize: 13, fontWeight: '700', color: COLORS.textSecondary },
   modeTabTextActive: { color: COLORS.primaryDark },
+  sectionBlock: {
+    marginBottom: SPACING.md,
+  },
+  utilityDropdownHeader: {
+    backgroundColor: COLORS.card,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.xs,
+  },
+  utilityDropdownHeaderElec: {
+    borderColor: COLORS.electric,
+    backgroundColor: COLORS.electricSoft,
+  },
+  utilityDropdownHeaderWater: {
+    borderColor: COLORS.water,
+    backgroundColor: COLORS.waterSoft,
+  },
+  utilityTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  utilityDropdownTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  utilityDropdownSub: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+    marginLeft: 22,
+  },
+  rightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sectionStatusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+  },
+  sectionStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  statusPillContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  sectionToolbar: {
+    paddingHorizontal: 2,
+    marginBottom: SPACING.xs,
+  },
+  sectionHint: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
+  emptySectionText: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    paddingVertical: SPACING.sm,
+  },
+  enlargedCard: {
+    borderColor: COLORS.primary,
+    borderWidth: 1.5,
+    padding: SPACING.lg,
+  },
+  enlargedTitle: {
+    fontSize: 16,
+  },
+  enlargedFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: SPACING.md,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  minimizeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: COLORS.cardMuted,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+  },
+  minimizeBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
   emptyText: {
     textAlign: 'center',
     color: COLORS.textMuted,
@@ -467,7 +845,14 @@ const styles = StyleSheet.create({
   miniThumb: { width: 28, height: 28, borderRadius: 4 },
   photoTagText: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
   snapActions: { alignItems: 'flex-end', gap: 6 },
-  payBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.pill },
+  payBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+  },
   paidBadge: { backgroundColor: COLORS.successSoft },
   unpaidBadge: { backgroundColor: COLORS.warningSoft },
   payBadgeText: { fontSize: 12, fontWeight: '800' },
@@ -476,6 +861,7 @@ const styles = StyleSheet.create({
   shareLink: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
   combinedTotal: { fontSize: 18, fontWeight: '800', color: COLORS.primaryDark },
   combinedLine: { fontSize: 13, color: COLORS.textSecondary, marginTop: 3 },
+  combinedLineRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   shareCombinedBtn: {
     marginTop: SPACING.sm,
     backgroundColor: COLORS.primarySoft,

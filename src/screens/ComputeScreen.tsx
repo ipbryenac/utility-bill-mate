@@ -1,16 +1,32 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
+  Easing,
+  PanResponder,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  Droplets,
+  Zap,
+} from 'lucide-react-native';
 import { calculateBillingCycle } from '../engine/billingEngine';
-import { buildCalculationInput } from '../engine/networkMapper';
+import { buildCalculationInput, findSavedCycle, shiftMonth } from '../engine/networkMapper';
 import {
   formatMonthLabel,
   formatPeso,
@@ -24,10 +40,12 @@ import type {
   UnitBillLine,
   UtilityType,
 } from '../engine/types';
+import { AnimatedChevron } from '../components/AnimatedChevron';
 import { MeterRowCard } from '../components/MeterRowCard';
 import { PhotoViewerModal } from '../components/PhotoViewerModal';
 import { ReceiptPreviewModal } from '../components/ReceiptPreviewModal';
 import { COLORS, RADIUS, SPACING } from '../theme';
+import { animateLayout } from '../utils/layoutAnimation';
 import type {
   BillingCycleDraft,
   BuildingWorkspace,
@@ -57,17 +75,9 @@ interface ComputeScreenProps {
   ) => Promise<void>;
   isSavedMonth: boolean;
   previousCycle: SavedBillingCycleRecord | null;
+  savedCycles: SavedBillingCycleRecord[];
   onGoToBuildings: () => void;
   resolvePhotoUri: (relativePath: string | null) => string | null;
-}
-
-function shiftMonth(yyyyMm: string, delta: number): string {
-  const match = /^(\d{4})-(\d{2})$/.exec(yyyyMm);
-  if (!match) return yyyyMm;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1 + delta, 1);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  return `${year}-${month}`;
 }
 
 function formatShortMonth(yyyyMm: string): string {
@@ -96,6 +106,76 @@ function formatBillLineBreakdown(line: UnitBillLine, unitLabel: 'kWh' | 'm³'): 
   return adjustments.length > 0 ? `${usagePart} ${adjustments.join(' ')}` : usagePart;
 }
 
+function MonthPreviewPane({
+  month,
+  cycle,
+  utility,
+  side,
+}: {
+  month: string;
+  cycle: SavedBillingCycleRecord | undefined;
+  utility: UtilityType;
+  side: 'previous' | 'next';
+}) {
+  const isElectric = utility === 'electric';
+  const UtilityIcon = isElectric ? Zap : Droplets;
+  const accent = isElectric ? COLORS.electric : COLORS.water;
+  const soft = isElectric ? COLORS.electricSoft : COLORS.waterSoft;
+
+  return (
+    <View style={styles.previewCard}>
+      <View style={[styles.previewUtilityPill, { backgroundColor: soft }]}>
+        <UtilityIcon size={13} color={accent} strokeWidth={2.4} />
+        <Text style={[styles.previewUtilityText, { color: accent }]}>
+          {isElectric ? 'Electric' : 'Water'}
+        </Text>
+      </View>
+
+      <Text style={styles.previewMonth}>{formatShortMonth(month)}</Text>
+      <Text style={styles.previewSideLabel}>{side === 'next' ? 'Next month' : 'Previous month'}</Text>
+
+      {cycle ? (
+        <View style={styles.previewStats}>
+          <View style={styles.previewStatRow}>
+            <Text style={styles.previewStatLabel}>Main bill</Text>
+            <Text style={styles.previewStatValue}>{formatPeso(cycle.mainBillAmount)}</Text>
+          </View>
+          <View style={styles.previewStatRow}>
+            <Text style={styles.previewStatLabel}>Usage</Text>
+            <Text style={styles.previewStatValue}>
+              {cycle.mainTotalUsage} {cycle.result.unitLabel}
+            </Text>
+          </View>
+          <View style={styles.previewStatRow}>
+            <Text style={styles.previewStatLabel}>Rate</Text>
+            <Text style={styles.previewStatValue}>{formatRate(cycle.effectiveRate)}</Text>
+          </View>
+          <View style={styles.previewSavedRow}>
+            <CircleCheck size={14} color={COLORS.success} strokeWidth={2.6} />
+            <Text style={styles.previewSavedText}>Saved month</Text>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.previewEmptyBox}>
+          <Text style={styles.previewEmptyTitle}>Not saved yet</Text>
+          <Text style={styles.previewEmptyText}>Swipe across to start this month.</Text>
+        </View>
+      )}
+
+      <View style={styles.previewSwipeHint}>
+        {side === 'next' ? (
+          <ChevronLeft size={14} color={COLORS.textMuted} />
+        ) : (
+          <ChevronRight size={14} color={COLORS.textMuted} />
+        )}
+        <Text style={styles.previewSwipeHintText}>
+          {side === 'next' ? 'Keep swiping to open next month' : 'Swipe right to go back'}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export function ComputeScreen({
   workspaces,
   selectedBuildingId,
@@ -110,6 +190,7 @@ export function ComputeScreen({
   onSaveCycle,
   isSavedMonth,
   previousCycle,
+  savedCycles,
   onGoToBuildings,
   resolvePhotoUri,
 }: ComputeScreenProps) {
@@ -119,6 +200,123 @@ export function ComputeScreen({
   const [viewingPhotoUri, setViewingPhotoUri] = useState<string | null>(null);
   const [receiptModal, setReceiptModal] = useState<{ title: string; text: string } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [swipePreviewMonth, setSwipePreviewMonth] = useState<string | null>(null);
+  const [pagerWidth, setPagerWidth] = useState(0);
+  const { width: windowWidth } = useWindowDimensions();
+  const pageWidth = pagerWidth || windowWidth;
+
+  const swipeTranslateX = useRef(new Animated.Value(0)).current;
+  const pageOpacity = useRef(new Animated.Value(1)).current;
+  const swipeActionRef = useRef<(delta: number) => void>(() => {});
+  swipeActionRef.current = (delta: number) => {
+    onChangeMonth(shiftMonth(draft.billingMonth, delta));
+  };
+
+  // The PanResponder is created once, so keep the latest values reachable from it.
+  const currentMonthRef = useRef(draft.billingMonth);
+  currentMonthRef.current = draft.billingMonth;
+  const pageWidthRef = useRef(pageWidth);
+  pageWidthRef.current = pageWidth;
+  const swipeDirectionRef = useRef(0);
+
+  const hasUnsavedInput =
+    !isSavedMonth &&
+    (draft.mainBillAmount.trim() !== '' ||
+      draft.mainTotalUsage.trim() !== '' ||
+      Object.values(draft.unitDrafts).some((entry) => entry.currentReading.trim() !== '') ||
+      Object.values(draft.zoneDrafts).some((entry) => entry.currentReading.trim() !== ''));
+
+  const animateToMonth = (delta: number, width: number) => {
+    Animated.timing(swipeTranslateX, {
+      toValue: delta > 0 ? -width : width,
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => {
+      swipeActionRef.current(delta);
+      swipeTranslateX.setValue(0);
+      setSwipePreviewMonth(null);
+      pageOpacity.setValue(0);
+      Animated.timing(pageOpacity, {
+        toValue: 1,
+        duration: 180,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start();
+    });
+  };
+
+  const resetSwipe = () => {
+    swipeDirectionRef.current = 0;
+    setSwipePreviewMonth(null);
+    Animated.spring(swipeTranslateX, {
+      toValue: 0,
+      useNativeDriver: true,
+      speed: 20,
+      bounciness: 5,
+    }).start();
+  };
+
+  // Called from the once-created PanResponder, so keep the latest closures in refs.
+  const commitSwipeRef = useRef<(delta: number, width: number) => void>(() => {});
+  commitSwipeRef.current = (delta, width) => {
+    if (hasUnsavedInput && Platform.OS !== 'web') {
+      resetSwipe();
+      Alert.alert(
+        'Unsaved values',
+        `You entered values for ${formatMonthLabel(
+          draft.billingMonth
+        )} that are not saved yet. Switch month and discard them?`,
+        [
+          { text: 'Stay', style: 'cancel' },
+          {
+            text: 'Switch',
+            style: 'destructive',
+            onPress: () => animateToMonth(delta, width),
+          },
+        ]
+      );
+      return;
+    }
+    animateToMonth(delta, width);
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponderCapture: (_evt, gesture) =>
+        Math.abs(gesture.dx) > 20 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+      onMoveShouldSetPanResponder: (_evt, gesture) =>
+        Math.abs(gesture.dx) > 20 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_evt, gesture) => {
+        const width = pageWidthRef.current || 1;
+        const clamped = Math.max(-width, Math.min(width, gesture.dx));
+        swipeTranslateX.setValue(clamped);
+
+        const direction = gesture.dx < -24 ? 1 : gesture.dx > 24 ? -1 : 0;
+        if (direction !== swipeDirectionRef.current) {
+          swipeDirectionRef.current = direction;
+          setSwipePreviewMonth(
+            direction === 0 ? null : shiftMonth(currentMonthRef.current, direction)
+          );
+        }
+      },
+      onPanResponderRelease: (_evt, gesture) => {
+        const width = pageWidthRef.current || 1;
+        const goNext = gesture.dx < -width * 0.18 || gesture.vx < -0.35;
+        const goPrev = gesture.dx > width * 0.18 || gesture.vx > 0.35;
+        swipeDirectionRef.current = 0;
+
+        if (goNext || goPrev) {
+          commitSwipeRef.current(goNext ? 1 : -1, width);
+        } else {
+          resetSwipe();
+        }
+      },
+      onPanResponderTerminate: resetSwipe,
+    })
+  ).current;
 
   const workspace = workspaces.find((w) => w.building.id === selectedBuildingId) ?? workspaces[0];
 
@@ -149,6 +347,21 @@ export function ComputeScreen({
     const cfg = configs[u.id];
     return !cfg?.zoneId || !zones.some((z) => z.id === cfg.zoneId);
   });
+
+  const previousMonthKey = shiftMonth(draft.billingMonth, -1);
+  const nextMonthKey = shiftMonth(draft.billingMonth, 1);
+  const previousMonthCycle = findSavedCycle(
+    savedCycles,
+    workspace.building.id,
+    draft.utilityType,
+    previousMonthKey
+  );
+  const nextMonthCycle = findSavedCycle(
+    savedCycles,
+    workspace.building.id,
+    draft.utilityType,
+    nextMonthKey
+  );
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -227,20 +440,15 @@ export function ComputeScreen({
         </ScrollView>
 
         <View style={styles.periodUtilityBar}>
-          <View style={styles.monthCompact}>
-            <TouchableOpacity
-              style={styles.monthBtn}
-              onPress={() => onChangeMonth(shiftMonth(draft.billingMonth, -1))}
-            >
-              <Text style={styles.monthBtnText}>‹</Text>
-            </TouchableOpacity>
-            <Text style={styles.monthText}>{formatShortMonth(draft.billingMonth)}</Text>
-            <TouchableOpacity
-              style={styles.monthBtn}
-              onPress={() => onChangeMonth(shiftMonth(draft.billingMonth, 1))}
-            >
-              <Text style={styles.monthBtnText}>›</Text>
-            </TouchableOpacity>
+          <View style={styles.monthCompact} {...panResponder.panHandlers}>
+            {swipePreviewMonth ? (
+              <ArrowLeftRight size={14} color={COLORS.primary} strokeWidth={2.4} />
+            ) : (
+              <CalendarDays size={14} color={COLORS.textSecondary} strokeWidth={2.2} />
+            )}
+            <Text style={[styles.monthText, swipePreviewMonth && styles.monthTextPreview]}>
+              {formatShortMonth(swipePreviewMonth ?? draft.billingMonth)}
+            </Text>
           </View>
 
           <View style={styles.utilitySeg}>
@@ -248,17 +456,25 @@ export function ComputeScreen({
               style={[styles.utilBtn, isElectric && styles.utilBtnElectric]}
               onPress={() => onSelectUtility('electric')}
             >
+              <Zap
+                size={14}
+                color={isElectric ? COLORS.electric : COLORS.textSecondary}
+                strokeWidth={2.4}
+              />
               <Text style={[styles.utilText, isElectric && styles.utilTextActive]}>
-                ⚡ Electric
+                Electric
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.utilBtn, !isElectric && styles.utilBtnWater]}
               onPress={() => onSelectUtility('water')}
             >
-              <Text style={[styles.utilText, !isElectric && styles.utilTextActive]}>
-                💧 Water
-              </Text>
+              <Droplets
+                size={14}
+                color={!isElectric ? COLORS.water : COLORS.textSecondary}
+                strokeWidth={2.4}
+              />
+              <Text style={[styles.utilText, !isElectric && styles.utilTextActive]}>Water</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -277,7 +493,10 @@ export function ComputeScreen({
               <TouchableOpacity
                 key={key}
                 style={[styles.stepPill, active && styles.stepPillActive]}
-                onPress={() => setStep(key)}
+                onPress={() => {
+                  animateLayout(180);
+                  setStep(key);
+                }}
               >
                 <Text style={[styles.stepPillText, active && styles.stepPillTextActive]}>
                   {label}
@@ -288,550 +507,657 @@ export function ComputeScreen({
         </View>
       </View>
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.content}
-        keyboardDismissMode="on-drag"
-        keyboardShouldPersistTaps="handled"
+      <View
+        style={styles.pagerViewport}
+        onLayout={(event) => {
+          const width = event.nativeEvent.layout.width;
+          if (width > 0 && width !== pagerWidth) setPagerWidth(width);
+        }}
       >
-        {toastMessage ? (
-          <View style={styles.toast}>
-            <Text style={styles.toastText}>{toastMessage}</Text>
-          </View>
-        ) : null}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.previewPane,
+            {
+              width: pageWidth,
+              left: -pageWidth,
+              opacity: swipeTranslateX.interpolate({
+                inputRange: [0, pageWidth],
+                outputRange: [0.35, 1],
+                extrapolate: 'clamp',
+              }),
+              transform: [
+                { translateX: swipeTranslateX },
+                {
+                  scale: swipeTranslateX.interpolate({
+                    inputRange: [0, pageWidth],
+                    outputRange: [0.94, 1],
+                    extrapolate: 'clamp',
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <MonthPreviewPane
+            month={previousMonthKey}
+            cycle={previousMonthCycle}
+            utility={draft.utilityType}
+            side="previous"
+          />
+        </Animated.View>
 
-        {/* STEP 1: MAIN BILL */}
-        {step === 'bill' ? (
-          <>
-            <View style={styles.sectionCard}>
-              <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>
-                  {isElectric ? '⚡ Building Electric Bill' : '💧 Building Water Bill'}
-                </Text>
-                <View style={[styles.rateBadge, !isElectric && styles.rateBadgeWater]}>
-                  <Text style={styles.rateBadgeText}>
-                    {formatRate(result.effectiveRate)} / {result.unitLabel}
-                  </Text>
-                </View>
-              </View>
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.previewPane,
+            {
+              width: pageWidth,
+              left: pageWidth,
+              opacity: swipeTranslateX.interpolate({
+                inputRange: [-pageWidth, 0],
+                outputRange: [1, 0.35],
+                extrapolate: 'clamp',
+              }),
+              transform: [
+                { translateX: swipeTranslateX },
+                {
+                  scale: swipeTranslateX.interpolate({
+                    inputRange: [-pageWidth, 0],
+                    outputRange: [1, 0.94],
+                    extrapolate: 'clamp',
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <MonthPreviewPane
+            month={nextMonthKey}
+            cycle={nextMonthCycle}
+            utility={draft.utilityType}
+            side="next"
+          />
+        </Animated.View>
 
-              {previousCycle ? (
-                <View style={styles.prevRefBar}>
-                  <Text style={styles.prevRefText}>
-                    Previous ({formatShortMonth(previousCycle.billingMonth)}):{' '}
-                    {formatPeso(previousCycle.mainBillAmount)} • {previousCycle.mainTotalUsage}{' '}
-                    {result.unitLabel} • {formatRate(previousCycle.effectiveRate)}/
-                    {result.unitLabel}
-                  </Text>
-                </View>
-              ) : null}
-
-              <Text style={styles.fieldLabel}>Total Building Bill (₱)</Text>
-              <TextInput
-                style={styles.bigInput}
-                keyboardType="decimal-pad"
-                placeholder={previousCycle ? `e.g. ${previousCycle.mainBillAmount}` : '0.00'}
-                placeholderTextColor={COLORS.textMuted}
-                value={draft.mainBillAmount}
-                onChangeText={(val) => onPatchDraft({ mainBillAmount: val })}
-              />
-
-              <Text style={[styles.fieldLabel, { marginTop: SPACING.md }]}>
-                Total Building Usage ({result.unitLabel})
-              </Text>
-              <TextInput
-                style={styles.bigInput}
-                keyboardType="decimal-pad"
-                placeholder={previousCycle ? `e.g. ${previousCycle.mainTotalUsage}` : '0'}
-                placeholderTextColor={COLORS.textMuted}
-                value={draft.mainTotalUsage}
-                onChangeText={(val) => onPatchDraft({ mainTotalUsage: val })}
-              />
-
-              {showDeductionField ? (
-                <View style={{ marginTop: SPACING.md }}>
-                  <Text style={styles.fieldLabel}>
-                    {isElectric
-                      ? 'Landlady Deduction (₱)'
-                      : 'Landlady Share / Deduction (₱)'}
-                  </Text>
-                  <TextInput
-                    style={styles.bigInput}
-                    keyboardType="decimal-pad"
-                    placeholder={
-                      previousCycle ? String(previousCycle.landlordDeductionAmount) : '0'
-                    }
-                    placeholderTextColor={COLORS.textMuted}
-                    value={draft.landlordDeductionAmount}
-                    onChangeText={(val) => onPatchDraft({ landlordDeductionAmount: val })}
-                  />
-                </View>
-              ) : null}
-
-              {showWaterMinimumField ? (
-                <View style={{ marginTop: SPACING.md }}>
-                  <Text style={styles.fieldLabel}>Water Minimum Charge (₱)</Text>
-                  <TextInput
-                    style={styles.bigInput}
-                    keyboardType="decimal-pad"
-                    placeholder={
-                      previousCycle ? String(previousCycle.waterMinimumCharge ?? 0) : '0'
-                    }
-                    placeholderTextColor={COLORS.textMuted}
-                    value={draft.waterMinimumCharge}
-                    onChangeText={(val) => onPatchDraft({ waterMinimumCharge: val })}
-                  />
-                </View>
-              ) : null}
-
-              {draft.rateMode === 'manual_rate' ? (
-                <View style={{ marginTop: SPACING.md }}>
-                  <Text style={styles.fieldLabel}>Manual Rate (₱ / {result.unitLabel})</Text>
-                  <TextInput
-                    style={styles.bigInput}
-                    keyboardType="decimal-pad"
-                    placeholder={
-                      previousCycle ? `e.g. ${previousCycle.effectiveRate}` : '0.0000'
-                    }
-                    placeholderTextColor={COLORS.textMuted}
-                    value={draft.manualRate}
-                    onChangeText={(val) => onPatchDraft({ manualRate: val })}
-                  />
-                </View>
-              ) : null}
-
-              <View style={styles.netRow}>
-                <Text style={styles.netLabel}>Net Billable to Tenants</Text>
-                <Text style={styles.netValue}>{formatPeso(result.netVariableBillAmount)}</Text>
-              </View>
-              {(result.waterMinimumCharge ?? 0) > 0 ? (
-                <Text style={styles.minSplitHint}>
-                  Min {formatPeso(result.waterMinimumCharge ?? 0)}: Landlady pays{' '}
-                  {formatPeso(
-                    Math.min(result.waterMinimumCharge ?? 0, result.landlordDeductionAmount)
-                  )}{' '}
-                  • Tenants split{' '}
-                  {formatPeso(
-                    Math.max(
-                      0,
-                      (result.waterMinimumCharge ?? 0) - result.landlordDeductionAmount
-                    )
-                  )}
-                </Text>
-              ) : null}
-
-              <TouchableOpacity
-                style={styles.advancedToggle}
-                onPress={() => setShowAdvancedRate((v) => !v)}
-              >
-                <Text style={styles.advancedToggleText}>
-                  {showAdvancedRate
-                    ? 'Hide Rate & Deduction Options ▲'
-                    : 'Rate, Deduction & Remainder Options ▼'}
-                </Text>
-              </TouchableOpacity>
-
-              {showAdvancedRate ? (
-                <View style={styles.advancedPanel}>
-                  <Text style={styles.subLabel}>Rate Calculation Method</Text>
-                  <View style={styles.pillWrap}>
-                    {(
-                      [
-                        ['derived_from_gross_bill', 'Gross Bill ÷ Main Total'],
-                        ['derived_from_net_bill', 'Net Bill ÷ Main Total'],
-                        ['derived_from_billed_usage', 'Net Bill ÷ Billed Sum'],
-                        ['manual_rate', 'Manual Rate'],
-                      ] as Array<[RateMode, string]>
-                    ).map(([mode, label]) => (
-                      <TouchableOpacity
-                        key={mode}
-                        style={[
-                          styles.optionPill,
-                          draft.rateMode === mode && styles.optionPillActive,
-                        ]}
-                        onPress={() => onPatchDraft({ rateMode: mode })}
-                      >
-                        <Text
-                          style={[
-                            styles.optionPillText,
-                            draft.rateMode === mode && styles.optionPillTextActive,
-                          ]}
-                        >
-                          {label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  <Text style={styles.subLabel}>Rate Precision</Text>
-                  <View style={styles.pillWrap}>
-                    {(
-                      [
-                        [
-                          'truncate_4',
-                          previousCycle
-                            ? `4 Decimals (${previousCycle.effectiveRate.toFixed(4)})`
-                            : '4 Decimals (Truncated)',
-                        ],
-                        ['exact', 'Full Precision'],
-                        ['round_2', '2 Decimals'],
-                      ] as Array<[RatePrecision, string]>
-                    ).map(([precision, label]) => (
-                      <TouchableOpacity
-                        key={precision}
-                        style={[
-                          styles.optionPill,
-                          draft.ratePrecision === precision && styles.optionPillActive,
-                        ]}
-                        onPress={() => onPatchDraft({ ratePrecision: precision })}
-                      >
-                        <Text
-                          style={[
-                            styles.optionPillText,
-                            draft.ratePrecision === precision && styles.optionPillTextActive,
-                          ]}
-                        >
-                          {label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  <Text style={styles.subLabel}>Unallocated Remainder (Root)</Text>
-                  <View style={styles.pillWrap}>
-                    {(
-                      [
-                        ['landlord_absorbs', 'Landlord Absorbs'],
-                        ['split_equal', 'Split Equally'],
-                        ['split_proportional', 'Proportional'],
-                      ] as Array<[RemainderSplitRule, string]>
-                    ).map(([rule, label]) => (
-                      <TouchableOpacity
-                        key={rule}
-                        style={[
-                          styles.optionPill,
-                          draft.rootRemainderRule === rule && styles.optionPillActive,
-                        ]}
-                        onPress={() => onPatchDraft({ rootRemainderRule: rule })}
-                      >
-                        <Text
-                          style={[
-                            styles.optionPillText,
-                            draft.rootRemainderRule === rule && styles.optionPillTextActive,
-                          ]}
-                        >
-                          {label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-            </View>
-
-            <TouchableOpacity style={styles.nextBtn} onPress={() => setStep('meters')}>
-              <Text style={styles.nextBtnText}>Next: Enter Meter Readings →</Text>
-            </TouchableOpacity>
-          </>
-        ) : null}
-
-        {/* STEP 2: METERS & ROOMS */}
-        {step === 'meters' ? (
-          <>
-            <View style={styles.stepHeaderRow}>
-              <Text style={styles.stepHeading}>Meter Readings</Text>
-              <TouchableOpacity onPress={onGoToBuildings}>
-                <Text style={styles.linkText}>Configure Rooms →</Text>
-              </TouchableOpacity>
-            </View>
-
-            {zones.map((zone) => {
-              const zoneSummary = zoneSummariesById.get(zone.id);
-              const zoneDraft = draft.zoneDrafts[zone.id] ?? {
-                previousReading: '',
-                currentReading: '',
-                fixedAmount: '',
-                photoUri: null,
-              };
-              const zoneUnits = workspace.units.filter((u) => configs[u.id]?.zoneId === zone.id);
-
-              return (
-                <View key={zone.id} style={styles.zoneSection}>
-                  <View style={styles.zoneHeaderPill}>
-                    <Text style={styles.zoneHeaderText}>
-                      {zone.name} •{' '}
-                      {zone.meterMode === 'submetered'
-                        ? `Hallway remainder: ${zoneSummary?.remainderUsage ?? 0} ${result.unitLabel}`
-                        : `Absorbs ${zoneSummary?.zoneTotalUsage ?? 0} ${result.unitLabel}`}
-                    </Text>
-                  </View>
-
-                  {zone.meterMode === 'submetered' ? (
-                    <MeterRowCard
-                      title={zone.name}
-                      subtitle="Floor Meter"
-                      badgeText="Zone"
-                      meterMode={zone.meterMode}
-                      unitLabel={result.unitLabel}
-                      draft={zoneDraft}
-                      computedBaseUsage={zoneSummary?.zoneTotalUsage ?? 0}
-                      photoUriResolved={resolvePhotoUri(zoneDraft.photoUri)}
-                      onChangeDraft={(patch) => onPatchZoneDraft(zone.id, patch)}
-                      onCapturePhoto={() =>
-                        onCaptureMeterPhoto({ kind: 'zone', id: zone.id }, 'camera')
-                      }
-                      onPickPhoto={() =>
-                        onCaptureMeterPhoto({ kind: 'zone', id: zone.id }, 'gallery')
-                      }
-                      onViewPhoto={(uri) => setViewingPhotoUri(uri)}
-                      onRemovePhoto={() => onPatchZoneDraft(zone.id, { photoUri: null })}
-                    />
-                  ) : null}
-
-                  {zoneUnits.map((unit) => {
-                    const cfg = configs[unit.id];
-                    const uDraft = draft.unitDrafts[unit.id] ?? {
-                      previousReading: '',
-                      currentReading: '',
-                      fixedAmount: '',
-                      photoUri: null,
-                    };
-                    const line = unitBillsById.get(unit.id);
-                    return (
-                      <MeterRowCard
-                        key={unit.id}
-                        title={unit.name}
-                        subtitle={unit.tenantName}
-                        badgeText={
-                          cfg?.meterMode === 'submetered'
-                            ? 'Sub-meter'
-                            : cfg?.meterMode === 'absorber'
-                              ? 'Shared'
-                              : cfg?.meterMode
-                        }
-                        occupancyStatus={unit.occupancyStatus}
-                        meterMode={cfg?.meterMode ?? 'submetered'}
-                        unitLabel={result.unitLabel}
-                        draft={uDraft}
-                        computedBaseUsage={line?.baseUsage}
-                        computedRemainderUsage={line?.remainderUsage ?? 0}
-                        computedAmount={line?.amountRounded}
-                        photoUriResolved={resolvePhotoUri(uDraft.photoUri)}
-                        onChangeDraft={(patch) => onPatchUnitDraft(unit.id, patch)}
-                        onCapturePhoto={() =>
-                          onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'camera')
-                        }
-                        onPickPhoto={() =>
-                          onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'gallery')
-                        }
-                        onViewPhoto={(uri) => setViewingPhotoUri(uri)}
-                        onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
-                      />
-                    );
-                  })}
-                </View>
-              );
-            })}
-
-            {rootUnits.map((unit) => {
-              const cfg = configs[unit.id];
-              const uDraft = draft.unitDrafts[unit.id] ?? {
-                previousReading: '',
-                currentReading: '',
-                fixedAmount: '',
-                photoUri: null,
-              };
-              const line = unitBillsById.get(unit.id);
-              return (
-                <MeterRowCard
-                  key={unit.id}
-                  title={unit.name}
-                  subtitle={unit.tenantName}
-                  badgeText={
-                    cfg?.meterMode === 'absorber'
-                      ? 'Absorber'
-                      : cfg?.meterMode === 'submetered'
-                        ? 'Sub-meter'
-                        : cfg?.meterMode
-                  }
-                  occupancyStatus={unit.occupancyStatus}
-                  meterMode={cfg?.meterMode ?? 'submetered'}
-                  unitLabel={result.unitLabel}
-                  draft={uDraft}
-                  computedBaseUsage={line?.baseUsage}
-                  computedRemainderUsage={line?.remainderUsage ?? 0}
-                  computedAmount={line?.amountRounded}
-                  photoUriResolved={resolvePhotoUri(uDraft.photoUri)}
-                  onChangeDraft={(patch) => onPatchUnitDraft(unit.id, patch)}
-                  onCapturePhoto={() =>
-                    onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'camera')
-                  }
-                  onPickPhoto={() =>
-                    onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'gallery')
-                  }
-                  onViewPhoto={(uri) => setViewingPhotoUri(uri)}
-                  onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
-                />
-              );
-            })}
-
-            <View style={styles.navRow}>
-              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('bill')}>
-                <Text style={styles.backBtnText}>← Main Bill</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.nextBtn, { flex: 1.5 }]}
-                onPress={() => setStep('summary')}
-              >
-                <Text style={styles.nextBtnText}>Next: View Bills →</Text>
-              </TouchableOpacity>
-            </View>
-          </>
-        ) : null}
-
-        {/* STEP 3: TENANT BILLS, RECONCILIATION & SAVE */}
-        {step === 'summary' ? (
-          <>
-            {result.warnings.length > 0 ? (
-              <View style={styles.warningCard}>
-                <Text style={styles.warningTitle}>Check Readings</Text>
-                {result.warnings.map((w, idx) => (
-                  <Text key={idx} style={styles.warningText}>
-                    • {w}
-                  </Text>
-                ))}
+        <Animated.View
+          style={[
+            styles.page,
+            { width: pageWidth, opacity: pageOpacity, transform: [{ translateX: swipeTranslateX }] },
+          ]}
+          {...panResponder.panHandlers}
+        >
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.content}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={styles.swipeHint}>
+              {swipePreviewMonth
+                ? `Release to open ${formatShortMonth(swipePreviewMonth)}`
+                : 'Swipe the bill area left or right to change month'}
+            </Text>
+            {toastMessage ? (
+              <View style={styles.toast}>
+                <Text style={styles.toastText}>{toastMessage}</Text>
               </View>
             ) : null}
 
-            <View style={styles.stepHeaderRow}>
-              <View style={styles.stepHeadingGroup}>
-                <Text style={styles.stepHeading}>Tenant Bills</Text>
-                {isSavedMonth ? (
-                  <View style={styles.savedBadge}>
-                    <Text style={styles.savedBadgeText}>✓ Saved</Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={styles.rateInline}>
-                Rate: {formatRate(result.effectiveRate)}/{result.unitLabel}
-              </Text>
-            </View>
-
-            {result.unitBills
-              .filter((line) => line.isBillableToTenant)
-              .map((line) => (
-                <View key={line.unitId} style={styles.billCard}>
-                  <View style={styles.billTop}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.billTenant}>
-                        {line.tenantName || line.unitName}
-                      </Text>
-                      <Text style={styles.billUnit}>
-                        {line.unitName}
-                        {line.zoneName ? ` • ${line.zoneName}` : ''}
-                      </Text>
-                      <Text style={styles.billBreakdown}>
-                        {formatBillLineBreakdown(line, result.unitLabel)}
+            {/* STEP 1: MAIN BILL */}
+            {step === 'bill' ? (
+              <>
+                <View style={styles.sectionCard}>
+                  <View style={styles.sectionHeaderRow}>
+                    <View style={styles.sectionTitleRow}>
+                      {isElectric ? (
+                        <Zap size={18} color={COLORS.electric} strokeWidth={2.5} />
+                      ) : (
+                        <Droplets size={18} color={COLORS.water} strokeWidth={2.5} />
+                      )}
+                      <Text style={styles.sectionTitle}>
+                        Building {isElectric ? 'Electric' : 'Water'} Bill
                       </Text>
                     </View>
-                    <Text style={styles.billAmount}>{formatPeso(line.amountRounded)}</Text>
+                    <View style={[styles.rateBadge, !isElectric && styles.rateBadgeWater]}>
+                      <Text style={styles.rateBadgeText}>
+                        {formatRate(result.effectiveRate)} / {result.unitLabel}
+                      </Text>
+                    </View>
                   </View>
-                  <View style={styles.billActions}>
-                    <TouchableOpacity
-                      style={styles.billActionBtn}
-                      onPress={() => handleCopyLine(line)}
-                    >
-                      <Text style={styles.billActionText}>Copy Text</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.billActionBtn, styles.billActionBtnPrimary]}
-                      onPress={() => handlePreviewLine(line)}
-                    >
-                      <Text style={styles.billActionTextPrimary}>Preview & Share</Text>
-                    </TouchableOpacity>
+
+                  {previousCycle ? (
+                    <View style={styles.prevRefBar}>
+                      <Text style={styles.prevRefText}>
+                        Previous ({formatShortMonth(previousCycle.billingMonth)}):{' '}
+                        {formatPeso(previousCycle.mainBillAmount)} • {previousCycle.mainTotalUsage}{' '}
+                        {result.unitLabel} • {formatRate(previousCycle.effectiveRate)}/
+                        {result.unitLabel}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  <Text style={styles.fieldLabel}>Total Building Bill (₱)</Text>
+                  <TextInput
+                    style={styles.bigInput}
+                    keyboardType="decimal-pad"
+                    placeholder={previousCycle ? `e.g. ${previousCycle.mainBillAmount}` : '0.00'}
+                    placeholderTextColor={COLORS.textMuted}
+                    value={draft.mainBillAmount}
+                    onChangeText={(val) => onPatchDraft({ mainBillAmount: val })}
+                  />
+
+                  <Text style={[styles.fieldLabel, { marginTop: SPACING.md }]}>
+                    Total Building Usage ({result.unitLabel})
+                  </Text>
+                  <TextInput
+                    style={styles.bigInput}
+                    keyboardType="decimal-pad"
+                    placeholder={previousCycle ? `e.g. ${previousCycle.mainTotalUsage}` : '0'}
+                    placeholderTextColor={COLORS.textMuted}
+                    value={draft.mainTotalUsage}
+                    onChangeText={(val) => onPatchDraft({ mainTotalUsage: val })}
+                  />
+
+                  {showDeductionField ? (
+                    <View style={{ marginTop: SPACING.md }}>
+                      <Text style={styles.fieldLabel}>
+                        {isElectric
+                          ? 'Landlady Deduction (₱)'
+                          : 'Landlady Share / Deduction (₱)'}
+                      </Text>
+                      <TextInput
+                        style={styles.bigInput}
+                        keyboardType="decimal-pad"
+                        placeholder={
+                          previousCycle ? String(previousCycle.landlordDeductionAmount) : '0'
+                        }
+                        placeholderTextColor={COLORS.textMuted}
+                        value={draft.landlordDeductionAmount}
+                        onChangeText={(val) => onPatchDraft({ landlordDeductionAmount: val })}
+                      />
+                    </View>
+                  ) : null}
+
+                  {showWaterMinimumField ? (
+                    <View style={{ marginTop: SPACING.md }}>
+                      <Text style={styles.fieldLabel}>Water Minimum Charge (₱)</Text>
+                      <TextInput
+                        style={styles.bigInput}
+                        keyboardType="decimal-pad"
+                        placeholder={
+                          previousCycle ? String(previousCycle.waterMinimumCharge ?? 0) : '0'
+                        }
+                        placeholderTextColor={COLORS.textMuted}
+                        value={draft.waterMinimumCharge}
+                        onChangeText={(val) => onPatchDraft({ waterMinimumCharge: val })}
+                      />
+                    </View>
+                  ) : null}
+
+                  {draft.rateMode === 'manual_rate' ? (
+                    <View style={{ marginTop: SPACING.md }}>
+                      <Text style={styles.fieldLabel}>Manual Rate (₱ / {result.unitLabel})</Text>
+                      <TextInput
+                        style={styles.bigInput}
+                        keyboardType="decimal-pad"
+                        placeholder={
+                          previousCycle ? `e.g. ${previousCycle.effectiveRate}` : '0.0000'
+                        }
+                        placeholderTextColor={COLORS.textMuted}
+                        value={draft.manualRate}
+                        onChangeText={(val) => onPatchDraft({ manualRate: val })}
+                      />
+                    </View>
+                  ) : null}
+
+                  <View style={styles.netRow}>
+                    <Text style={styles.netLabel}>Net Billable to Tenants</Text>
+                    <Text style={styles.netValue}>{formatPeso(result.netVariableBillAmount)}</Text>
                   </View>
-                </View>
-              ))}
+                  {(result.waterMinimumCharge ?? 0) > 0 ? (
+                    <Text style={styles.minSplitHint}>
+                      Min {formatPeso(result.waterMinimumCharge ?? 0)}: Landlady pays{' '}
+                      {formatPeso(
+                        Math.min(result.waterMinimumCharge ?? 0, result.landlordDeductionAmount)
+                      )}{' '}
+                      • Tenants split{' '}
+                      {formatPeso(
+                        Math.max(
+                          0,
+                          (result.waterMinimumCharge ?? 0) - result.landlordDeductionAmount
+                        )
+                      )}
+                    </Text>
+                  ) : null}
 
-            <View style={styles.reconcileCard}>
-              <Text style={styles.reconcileTitle}>Reconciliation Check</Text>
-              <View style={styles.reconcileRow}>
-                <Text style={styles.reconcileLabel}>Main Building Bill</Text>
-                <Text style={styles.reconcileVal}>{formatPeso(result.mainBillAmount)}</Text>
-              </View>
-              {result.landlordDeductionAmount > 0 ? (
-                <View style={styles.reconcileRow}>
-                  <Text style={styles.reconcileLabel}>Less Landlady Share / Deduction</Text>
-                  <Text style={styles.reconcileVal}>
-                    -{formatPeso(result.landlordDeductionAmount)}
-                  </Text>
-                </View>
-              ) : null}
-              <View style={styles.reconcileRow}>
-                <Text style={styles.reconcileLabel}>Net Billable to Tenants</Text>
-                <Text style={styles.reconcileVal}>
-                  {formatPeso(result.mainBillAmount - result.landlordDeductionAmount)}
-                </Text>
-              </View>
-              <View style={styles.reconcileRow}>
-                <Text style={styles.reconcileLabel}>
-                  Computed Total ({result.totalTenantUsage} {result.unitLabel})
-                </Text>
-                <Text style={styles.reconcileValBold}>
-                  {formatPeso(result.totalTenantBillAmount)}
-                </Text>
-              </View>
-              {result.vacantOrLandlordUsage > 0 ? (
-                <View style={styles.reconcileRow}>
-                  <Text style={styles.reconcileLabel}>Vacant / Unbilled Usage</Text>
-                  <Text style={styles.reconcileVal}>
-                    {result.vacantOrLandlordUsage} {result.unitLabel} (~
-                    {formatPeso(result.vacantOrLandlordAmount)})
-                  </Text>
-                </View>
-              ) : null}
-              <View style={styles.reconcileRow}>
-                <Text style={styles.reconcileLabel}>Rounding / Unallocated Diff</Text>
-                <Text style={styles.reconcileVal}>
-                  {formatPeso(result.reconciliationVariance)}
-                </Text>
-              </View>
-            </View>
+                  <TouchableOpacity
+                    style={styles.advancedToggle}
+                    onPress={() => {
+                      animateLayout();
+                      setShowAdvancedRate((v) => !v);
+                    }}
+                  >
+                    <Text style={styles.advancedToggleText}>
+                      Rate, Deduction & Remainder Options
+                    </Text>
+                    <AnimatedChevron
+                      expanded={showAdvancedRate}
+                      size={16}
+                      color={COLORS.primary}
+                    />
+                  </TouchableOpacity>
 
-            <View style={styles.navRow}>
-              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('meters')}>
-                <Text style={styles.backBtnText}>← Meters</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.saveBtn, { flex: 1.8 }, saving && styles.saveBtnDisabled]}
-                disabled={saving}
-                onPress={handleSave}
-              >
-                <Text style={styles.saveBtnText}>
-                  {saving
-                    ? 'Saving...'
-                    : isSavedMonth
-                      ? 'Update Saved Month'
-                      : 'Save Month & Update Readings'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-            {isSavedMonth ? (
-              <TouchableOpacity
-                style={styles.nextMonthBtn}
-                onPress={() => {
-                  onChangeMonth(shiftMonth(draft.billingMonth, 1));
-                  setStep('bill');
-                }}
-              >
-                <Text style={styles.nextMonthBtnText}>
-                  Start Next Month ({formatShortMonth(shiftMonth(draft.billingMonth, 1))}) →
-                </Text>
-              </TouchableOpacity>
+                  {showAdvancedRate ? (
+                    <View style={styles.advancedPanel}>
+                      <Text style={styles.subLabel}>Rate Calculation Method</Text>
+                      <View style={styles.pillWrap}>
+                        {(
+                          [
+                            ['derived_from_gross_bill', 'Gross Bill ÷ Main Total'],
+                            ['derived_from_net_bill', 'Net Bill ÷ Main Total'],
+                            ['derived_from_billed_usage', 'Net Bill ÷ Billed Sum'],
+                            ['manual_rate', 'Manual Rate'],
+                          ] as Array<[RateMode, string]>
+                        ).map(([mode, label]) => (
+                          <TouchableOpacity
+                            key={mode}
+                            style={[
+                              styles.optionPill,
+                              draft.rateMode === mode && styles.optionPillActive,
+                            ]}
+                            onPress={() => onPatchDraft({ rateMode: mode })}
+                          >
+                            <Text
+                              style={[
+                                styles.optionPillText,
+                                draft.rateMode === mode && styles.optionPillTextActive,
+                              ]}
+                            >
+                              {label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+
+                      <Text style={styles.subLabel}>Rate Precision</Text>
+                      <View style={styles.pillWrap}>
+                        {(
+                          [
+                            [
+                              'truncate_4',
+                              previousCycle
+                                ? `4 Decimals (${previousCycle.effectiveRate.toFixed(4)})`
+                                : '4 Decimals (Truncated)',
+                            ],
+                            ['exact', 'Full Precision'],
+                            ['round_2', '2 Decimals'],
+                          ] as Array<[RatePrecision, string]>
+                        ).map(([precision, label]) => (
+                          <TouchableOpacity
+                            key={precision}
+                            style={[
+                              styles.optionPill,
+                              draft.ratePrecision === precision && styles.optionPillActive,
+                            ]}
+                            onPress={() => onPatchDraft({ ratePrecision: precision })}
+                          >
+                            <Text
+                              style={[
+                                styles.optionPillText,
+                                draft.ratePrecision === precision && styles.optionPillTextActive,
+                              ]}
+                            >
+                              {label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+
+                      <Text style={styles.subLabel}>Unallocated Remainder (Root)</Text>
+                      <View style={styles.pillWrap}>
+                        {(
+                          [
+                            ['landlord_absorbs', 'Landlord Absorbs'],
+                            ['split_equal', 'Split Equally'],
+                            ['split_proportional', 'Proportional'],
+                          ] as Array<[RemainderSplitRule, string]>
+                        ).map(([rule, label]) => (
+                          <TouchableOpacity
+                            key={rule}
+                            style={[
+                              styles.optionPill,
+                              draft.rootRemainderRule === rule && styles.optionPillActive,
+                            ]}
+                            onPress={() => onPatchDraft({ rootRemainderRule: rule })}
+                          >
+                            <Text
+                              style={[
+                                styles.optionPillText,
+                                draft.rootRemainderRule === rule && styles.optionPillTextActive,
+                              ]}
+                            >
+                              {label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+
+                <TouchableOpacity style={styles.nextBtn} onPress={() => setStep('meters')}>
+                  <Text style={styles.nextBtnText}>Next: Enter Meter Readings</Text>
+                  <ArrowRight size={16} color={COLORS.white} strokeWidth={2.6} />
+                </TouchableOpacity>
+              </>
             ) : null}
-          </>
-        ) : null}
-      </ScrollView>
+
+            {/* STEP 2: METERS & ROOMS */}
+            {step === 'meters' ? (
+              <>
+                <View style={styles.stepHeaderRow}>
+                  <Text style={styles.stepHeading}>Meter Readings</Text>
+                  <TouchableOpacity onPress={onGoToBuildings} style={styles.linkRow}>
+                    <Text style={styles.linkText}>Configure Rooms</Text>
+                    <ArrowRight size={13} color={COLORS.primary} strokeWidth={2.6} />
+                  </TouchableOpacity>
+                </View>
+
+                {zones.map((zone) => {
+                  const zoneSummary = zoneSummariesById.get(zone.id);
+                  const zoneDraft = draft.zoneDrafts[zone.id] ?? {
+                    previousReading: '',
+                    currentReading: '',
+                    fixedAmount: '',
+                    photoUri: null,
+                  };
+                  const zoneUnits = workspace.units.filter((u) => configs[u.id]?.zoneId === zone.id);
+
+                  return (
+                    <View key={zone.id} style={styles.zoneSection}>
+                      <View style={styles.zoneHeaderPill}>
+                        <Text style={styles.zoneHeaderText}>
+                          {zone.name} •{' '}
+                          {zone.meterMode === 'submetered'
+                            ? `Hallway remainder: ${zoneSummary?.remainderUsage ?? 0} ${result.unitLabel}`
+                            : `Absorbs ${zoneSummary?.zoneTotalUsage ?? 0} ${result.unitLabel}`}
+                        </Text>
+                      </View>
+
+                      {zone.meterMode === 'submetered' ? (
+                        <MeterRowCard
+                          title={zone.name}
+                          subtitle="Floor Meter"
+                          badgeText="Zone"
+                          meterMode={zone.meterMode}
+                          unitLabel={result.unitLabel}
+                          draft={zoneDraft}
+                          computedBaseUsage={zoneSummary?.zoneTotalUsage ?? 0}
+                          photoUriResolved={resolvePhotoUri(zoneDraft.photoUri)}
+                          onChangeDraft={(patch) => onPatchZoneDraft(zone.id, patch)}
+                          onCapturePhoto={() =>
+                            onCaptureMeterPhoto({ kind: 'zone', id: zone.id }, 'camera')
+                          }
+                          onPickPhoto={() =>
+                            onCaptureMeterPhoto({ kind: 'zone', id: zone.id }, 'gallery')
+                          }
+                          onViewPhoto={(uri) => setViewingPhotoUri(uri)}
+                          onRemovePhoto={() => onPatchZoneDraft(zone.id, { photoUri: null })}
+                        />
+                      ) : null}
+
+                      {zoneUnits.map((unit) => {
+                        const cfg = configs[unit.id];
+                        const uDraft = draft.unitDrafts[unit.id] ?? {
+                          previousReading: '',
+                          currentReading: '',
+                          fixedAmount: '',
+                          photoUri: null,
+                        };
+                        const line = unitBillsById.get(unit.id);
+                        return (
+                          <MeterRowCard
+                            key={unit.id}
+                            title={unit.name}
+                            subtitle={unit.tenantName}
+                            badgeText={
+                              cfg?.meterMode === 'submetered'
+                                ? 'Sub-meter'
+                                : cfg?.meterMode === 'absorber'
+                                  ? 'Shared'
+                                  : cfg?.meterMode
+                            }
+                            occupancyStatus={unit.occupancyStatus}
+                            meterMode={cfg?.meterMode ?? 'submetered'}
+                            unitLabel={result.unitLabel}
+                            draft={uDraft}
+                            computedBaseUsage={line?.baseUsage}
+                            computedRemainderUsage={line?.remainderUsage ?? 0}
+                            computedAmount={line?.amountRounded}
+                            photoUriResolved={resolvePhotoUri(uDraft.photoUri)}
+                            onChangeDraft={(patch) => onPatchUnitDraft(unit.id, patch)}
+                            onCapturePhoto={() =>
+                              onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'camera')
+                            }
+                            onPickPhoto={() =>
+                              onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'gallery')
+                            }
+                            onViewPhoto={(uri) => setViewingPhotoUri(uri)}
+                            onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
+                          />
+                        );
+                      })}
+                    </View>
+                  );
+                })}
+
+                {rootUnits.map((unit) => {
+                  const cfg = configs[unit.id];
+                  const uDraft = draft.unitDrafts[unit.id] ?? {
+                    previousReading: '',
+                    currentReading: '',
+                    fixedAmount: '',
+                    photoUri: null,
+                  };
+                  const line = unitBillsById.get(unit.id);
+                  return (
+                    <MeterRowCard
+                      key={unit.id}
+                      title={unit.name}
+                      subtitle={unit.tenantName}
+                      badgeText={
+                        cfg?.meterMode === 'absorber'
+                          ? 'Absorber'
+                          : cfg?.meterMode === 'submetered'
+                            ? 'Sub-meter'
+                            : cfg?.meterMode
+                      }
+                      occupancyStatus={unit.occupancyStatus}
+                      meterMode={cfg?.meterMode ?? 'submetered'}
+                      unitLabel={result.unitLabel}
+                      draft={uDraft}
+                      computedBaseUsage={line?.baseUsage}
+                      computedRemainderUsage={line?.remainderUsage ?? 0}
+                      computedAmount={line?.amountRounded}
+                      photoUriResolved={resolvePhotoUri(uDraft.photoUri)}
+                      onChangeDraft={(patch) => onPatchUnitDraft(unit.id, patch)}
+                      onCapturePhoto={() =>
+                        onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'camera')
+                      }
+                      onPickPhoto={() =>
+                        onCaptureMeterPhoto({ kind: 'unit', id: unit.id }, 'gallery')
+                      }
+                      onViewPhoto={(uri) => setViewingPhotoUri(uri)}
+                      onRemovePhoto={() => onPatchUnitDraft(unit.id, { photoUri: null })}
+                    />
+                  );
+                })}
+
+                <View style={styles.navRow}>
+                  <TouchableOpacity style={styles.backBtn} onPress={() => setStep('bill')}>
+                    <ArrowLeft size={15} color={COLORS.text} strokeWidth={2.6} />
+                    <Text style={styles.backBtnText}>Main Bill</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.nextBtn, { flex: 1.5 }]}
+                    onPress={() => setStep('summary')}
+                  >
+                    <Text style={styles.nextBtnText}>Next: View Bills</Text>
+                    <ArrowRight size={16} color={COLORS.white} strokeWidth={2.6} />
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : null}
+
+            {/* STEP 3: TENANT BILLS, RECONCILIATION & SAVE */}
+            {step === 'summary' ? (
+              <>
+                {result.warnings.length > 0 ? (
+                  <View style={styles.warningCard}>
+                    <Text style={styles.warningTitle}>Check Readings</Text>
+                    {result.warnings.map((w, idx) => (
+                      <Text key={idx} style={styles.warningText}>
+                        • {w}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+
+                <View style={styles.stepHeaderRow}>
+                  <View style={styles.stepHeadingGroup}>
+                    <Text style={styles.stepHeading}>Tenant Bills</Text>
+                    {isSavedMonth ? (
+                      <View style={styles.savedBadge}>
+                        <CircleCheck size={13} color={COLORS.success} strokeWidth={2.6} />
+                        <Text style={styles.savedBadgeText}>Saved</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.rateInline}>
+                    Rate: {formatRate(result.effectiveRate)}/{result.unitLabel}
+                  </Text>
+                </View>
+
+                {result.unitBills
+                  .filter((line) => line.isBillableToTenant)
+                  .map((line) => (
+                    <View key={line.unitId} style={styles.billCard}>
+                      <View style={styles.billTop}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.billTenant}>
+                            {line.tenantName || line.unitName}
+                          </Text>
+                          <Text style={styles.billUnit}>
+                            {line.unitName}
+                            {line.zoneName ? ` • ${line.zoneName}` : ''}
+                          </Text>
+                          <Text style={styles.billBreakdown}>
+                            {formatBillLineBreakdown(line, result.unitLabel)}
+                          </Text>
+                        </View>
+                        <Text style={styles.billAmount}>{formatPeso(line.amountRounded)}</Text>
+                      </View>
+                      <View style={styles.billActions}>
+                        <TouchableOpacity
+                          style={styles.billActionBtn}
+                          onPress={() => handleCopyLine(line)}
+                        >
+                          <Text style={styles.billActionText}>Copy Text</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.billActionBtn, styles.billActionBtnPrimary]}
+                          onPress={() => handlePreviewLine(line)}
+                        >
+                          <Text style={styles.billActionTextPrimary}>Preview & Share</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))}
+
+                <View style={styles.reconcileCard}>
+                  <Text style={styles.reconcileTitle}>Reconciliation Check</Text>
+                  <View style={styles.reconcileRow}>
+                    <Text style={styles.reconcileLabel}>Main Building Bill</Text>
+                    <Text style={styles.reconcileVal}>{formatPeso(result.mainBillAmount)}</Text>
+                  </View>
+                  {result.landlordDeductionAmount > 0 ? (
+                    <View style={styles.reconcileRow}>
+                      <Text style={styles.reconcileLabel}>Less Landlady Share / Deduction</Text>
+                      <Text style={styles.reconcileVal}>
+                        -{formatPeso(result.landlordDeductionAmount)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.reconcileRow}>
+                    <Text style={styles.reconcileLabel}>Net Billable to Tenants</Text>
+                    <Text style={styles.reconcileVal}>
+                      {formatPeso(result.mainBillAmount - result.landlordDeductionAmount)}
+                    </Text>
+                  </View>
+                  <View style={styles.reconcileRow}>
+                    <Text style={styles.reconcileLabel}>
+                      Computed Total ({result.totalTenantUsage} {result.unitLabel})
+                    </Text>
+                    <Text style={styles.reconcileValBold}>
+                      {formatPeso(result.totalTenantBillAmount)}
+                    </Text>
+                  </View>
+                  {result.vacantOrLandlordUsage > 0 ? (
+                    <View style={styles.reconcileRow}>
+                      <Text style={styles.reconcileLabel}>Vacant / Unbilled Usage</Text>
+                      <Text style={styles.reconcileVal}>
+                        {result.vacantOrLandlordUsage} {result.unitLabel} (~
+                        {formatPeso(result.vacantOrLandlordAmount)})
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.reconcileRow}>
+                    <Text style={styles.reconcileLabel}>Rounding / Unallocated Diff</Text>
+                    <Text style={styles.reconcileVal}>
+                      {formatPeso(result.reconciliationVariance)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.navRow}>
+                  <TouchableOpacity style={styles.backBtn} onPress={() => setStep('meters')}>
+                    <ArrowLeft size={15} color={COLORS.text} strokeWidth={2.6} />
+                    <Text style={styles.backBtnText}>Meters</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.saveBtn, { flex: 1.8 }, saving && styles.saveBtnDisabled]}
+                    disabled={saving}
+                    onPress={handleSave}
+                  >
+                    <Text style={styles.saveBtnText}>
+                      {saving
+                        ? 'Saving...'
+                        : isSavedMonth
+                          ? 'Update Saved Month'
+                          : 'Save Month & Update Readings'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                {isSavedMonth ? (
+                  <TouchableOpacity
+                    style={styles.nextMonthBtn}
+                    onPress={() => {
+                      onChangeMonth(shiftMonth(draft.billingMonth, 1));
+                      setStep('bill');
+                    }}
+                  >
+                    <Text style={styles.nextMonthBtnText}>
+                      Start Next Month ({formatShortMonth(shiftMonth(draft.billingMonth, 1))})
+                    </Text>
+                    <ArrowRight size={14} color={COLORS.primaryDark} strokeWidth={2.6} />
+                  </TouchableOpacity>
+                ) : null}
+              </>
+            ) : null}
+          </ScrollView>
+        </Animated.View>
+      </View>
 
       <PhotoViewerModal uri={viewingPhotoUri} onClose={() => setViewingPhotoUri(null)} />
       <ReceiptPreviewModal
@@ -886,17 +1212,80 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm,
     borderWidth: 1,
     borderColor: COLORS.border,
-    paddingHorizontal: 4,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 5,
   },
-  monthBtn: {
-    width: 28,
-    height: 28,
-    alignItems: 'center',
+  monthText: { fontSize: 13, fontWeight: '800', color: COLORS.text },
+  monthTextPreview: { color: COLORS.primary },
+  pagerViewport: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  page: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
+  previewPane: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
     justifyContent: 'center',
+    padding: SPACING.md,
+    backgroundColor: COLORS.bg,
   },
-  monthBtnText: { fontSize: 18, fontWeight: '800', color: COLORS.text },
-  monthText: { fontSize: 13, fontWeight: '800', color: COLORS.text, paddingHorizontal: 4 },
+  previewCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    padding: SPACING.lg,
+    gap: SPACING.sm,
+  },
+  previewUtilityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  previewUtilityText: { fontSize: 11, fontWeight: '800' },
+  previewMonth: { fontSize: 26, fontWeight: '800', color: COLORS.text },
+  previewSideLabel: { fontSize: 12, fontWeight: '600', color: COLORS.textMuted, marginTop: -6 },
+  previewStats: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingTop: SPACING.sm,
+    gap: 5,
+  },
+  previewStatRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  previewStatLabel: { fontSize: 12, color: COLORS.textSecondary },
+  previewStatValue: { fontSize: 12, fontWeight: '700', color: COLORS.text },
+  previewSavedRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  previewSavedText: { fontSize: 12, fontWeight: '700', color: COLORS.success },
+  previewEmptyBox: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingTop: SPACING.sm,
+    gap: 3,
+  },
+  previewEmptyTitle: { fontSize: 13, fontWeight: '700', color: COLORS.text },
+  previewEmptyText: { fontSize: 12, color: COLORS.textMuted },
+  previewSwipeHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginTop: SPACING.xs,
+  },
+  previewSwipeHintText: { fontSize: 11, fontWeight: '600', color: COLORS.textMuted },
+  swipeHint: {
+    textAlign: 'center',
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginBottom: SPACING.xs,
+  },
   utilitySeg: {
     flex: 1,
     flexDirection: 'row',
@@ -904,6 +1293,9 @@ const styles = StyleSheet.create({
   },
   utilBtn: {
     flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 5,
     paddingVertical: 8,
     borderRadius: RADIUS.sm,
     backgroundColor: COLORS.cardMuted,
@@ -958,6 +1350,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: SPACING.md,
   },
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   sectionTitle: { fontSize: 16, fontWeight: '800', color: COLORS.text },
   rateBadge: {
     backgroundColor: COLORS.electricSoft,
@@ -1009,7 +1402,12 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     marginTop: 6,
   },
-  advancedToggle: { marginTop: SPACING.md },
+  advancedToggle: {
+    marginTop: SPACING.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
   advancedToggleText: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
   advancedPanel: {
     marginTop: SPACING.md,
@@ -1038,6 +1436,7 @@ const styles = StyleSheet.create({
   },
   stepHeading: { fontSize: 16, fontWeight: '800', color: COLORS.text },
   linkText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   rateInline: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark },
   zoneSection: { marginBottom: SPACING.sm },
   zoneHeaderPill: {
@@ -1118,6 +1517,9 @@ const styles = StyleSheet.create({
   },
   backBtn: {
     flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 5,
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
     backgroundColor: COLORS.card,
@@ -1130,6 +1532,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
     borderRadius: RADIUS.md,
     paddingVertical: 14,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 6,
     alignItems: 'center',
   },
   nextBtnText: { color: COLORS.white, fontSize: 14, fontWeight: '800' },
@@ -1139,6 +1544,9 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   savedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
     backgroundColor: COLORS.successSoft,
     paddingHorizontal: 8,
     paddingVertical: 3,
@@ -1158,6 +1566,9 @@ const styles = StyleSheet.create({
   saveBtnDisabled: { opacity: 0.6 },
   saveBtnText: { color: COLORS.white, fontSize: 14, fontWeight: '800' },
   nextMonthBtn: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 4,
     backgroundColor: COLORS.primarySoft,
     borderRadius: RADIUS.md,
     paddingVertical: 12,
