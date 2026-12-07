@@ -352,6 +352,9 @@ export function ComputeScreen({
     result.unitBills.map((line) => [line.unitId, line])
   );
   const zoneSummariesById = new Map(result.zoneSummaries.map((z) => [z.zoneId, z]));
+  const exceededZones = result.zoneSummaries.filter(
+    (z) => z.meterMode === 'submetered' && z.explicitChildUsage > z.zoneTotalUsage + 1e-6
+  );
 
   const upperZone = zones.find((z) => /upper/i.test(z.name));
   const isAssignedToZone = (unitId: string, zoneId: string): boolean => {
@@ -492,6 +495,15 @@ export function ComputeScreen({
         'Please enter the monthly utility bill amount in Step 1 before saving.'
       );
       setStep('bill');
+      return;
+    }
+    if (exceededZones.length > 0) {
+      const first = exceededZones[0];
+      Alert.alert(
+        'Sub-meters Exceed Floor Meter',
+        `${first.zoneName}: unit sub-meters (${first.explicitChildUsage} ${result.unitLabel}) exceed the floor meter (${first.zoneTotalUsage} ${result.unitLabel}). Please fix the readings before saving.`
+      );
+      setStep('meters');
       return;
     }
     setSaving(true);
@@ -1071,9 +1083,20 @@ export function ComputeScreen({
 
                   const zoneKey = `zone:${zone.id}`;
                   const zoneUnitsOpen = !collapsedMeterGroups[zoneKey];
+                  const zoneExceeded = Boolean(
+                    zoneSummary &&
+                      zone.meterMode === 'submetered' &&
+                      zoneSummary.explicitChildUsage > zoneSummary.zoneTotalUsage + 1e-6
+                  );
+                  const zoneExcessAmount = zoneSummary
+                    ? Number((zoneSummary.explicitChildUsage - zoneSummary.zoneTotalUsage).toFixed(2))
+                    : 0;
 
                   return (
-                    <View key={zone.id} style={styles.floorGroupCard}>
+                    <View
+                      key={zone.id}
+                      style={[styles.floorGroupCard, zoneExceeded && styles.floorGroupCardError]}
+                    >
                       <TouchableOpacity
                         style={styles.floorGroupHeader}
                         onPress={() => {
@@ -1088,16 +1111,34 @@ export function ComputeScreen({
                         accessibilityState={{ expanded: zoneUnitsOpen }}
                       >
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.floorGroupTitle}>{zone.name}</Text>
-                          <Text style={styles.floorGroupSub}>
-                            {zone.meterMode === 'submetered'
-                              ? `Hallway remainder: ${zoneSummary?.remainderUsage ?? 0} ${result.unitLabel}`
-                              : `Absorbs ${zoneSummary?.zoneTotalUsage ?? 0} ${result.unitLabel}`}{' '}
+                          <Text style={[styles.floorGroupTitle, zoneExceeded && styles.floorGroupTitleError]}>
+                            {zone.name}
+                          </Text>
+                          <Text style={[styles.floorGroupSub, zoneExceeded && styles.floorGroupSubError]}>
+                            {zoneExceeded && zoneSummary
+                              ? `Sub-meters (${zoneSummary.explicitChildUsage} ${result.unitLabel}) exceed floor meter (${zoneSummary.zoneTotalUsage} ${result.unitLabel})`
+                              : zone.meterMode === 'submetered'
+                                ? `Hallway remainder: ${zoneSummary?.remainderUsage ?? 0} ${result.unitLabel}`
+                                : `Absorbs ${zoneSummary?.zoneTotalUsage ?? 0} ${result.unitLabel}`}{' '}
                             • {zoneUnits.length} unit{zoneUnits.length === 1 ? '' : 's'}
                           </Text>
                         </View>
-                        <AnimatedChevron expanded={zoneUnitsOpen} color={COLORS.primaryDark} size={17} />
+                        <AnimatedChevron
+                          expanded={zoneUnitsOpen}
+                          color={zoneExceeded ? COLORS.danger : COLORS.primaryDark}
+                          size={17}
+                        />
                       </TouchableOpacity>
+
+                      {zoneExceeded && zoneSummary ? (
+                        <View style={styles.zoneErrorBanner}>
+                          <Text style={styles.zoneErrorText}>
+                            Unit sub-meters ({zoneSummary.explicitChildUsage} {result.unitLabel}) cannot exceed{' '}
+                            {zone.name} ({zoneSummary.zoneTotalUsage} {result.unitLabel}) — over by{' '}
+                            {zoneExcessAmount} {result.unitLabel}. Fix readings before saving.
+                          </Text>
+                        </View>
+                      ) : null}
 
                       {zoneUnitsOpen ? (
                         <View style={styles.floorGroupBody}>
@@ -1698,6 +1739,9 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     marginBottom: SPACING.sm,
   },
+  floorGroupCardError: {
+    borderColor: COLORS.danger,
+  },
   floorGroupHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1708,6 +1752,28 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '800',
     color: COLORS.primaryDark,
+  },
+  floorGroupTitleError: {
+    color: COLORS.danger,
+  },
+  floorGroupSubError: {
+    color: COLORS.danger,
+    fontWeight: '600',
+  },
+  zoneErrorBanner: {
+    marginTop: SPACING.sm,
+    backgroundColor: COLORS.dangerSoft,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.danger,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs + 2,
+  },
+  zoneErrorText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.danger,
+    lineHeight: 17,
   },
   floorGroupSub: {
     fontSize: 12,

@@ -119,13 +119,19 @@ describe('networkMapper + seed presets', () => {
     const savedNov = createDraftForMonth(ws, 'electric', '2026-11', seed.savedCycles);
     assert.equal(savedNov.mainBillAmount, '3291.77');
     assert.equal(savedNov.mainTotalUsage, '222');
-    assert.equal(savedNov.unitDrafts['unit-main-prince'].previousReading, '1665');
-    assert.equal(savedNov.unitDrafts['unit-main-prince'].currentReading, '1699');
+    assert.equal(savedNov.zoneDrafts['zone-main-elec-upper'].previousReading, '1665');
+    assert.equal(savedNov.zoneDrafts['zone-main-elec-upper'].currentReading, '1699');
+    assert.equal(savedNov.unitDrafts['unit-main-prince'].previousReading, '328');
+    assert.equal(savedNov.unitDrafts['unit-main-prince'].currentReading, '355');
+    assert.equal(savedNov.zoneDrafts['zone-main-elec-upper'].photoUri, 'asset:upper-floor-nov-2026');
+    assert.equal(savedNov.unitDrafts['unit-main-prince'].photoUri, 'asset:unit-a-nov-2026');
 
     const nextDec = createDraftForMonth(ws, 'electric', '2026-12', seed.savedCycles);
     assert.equal(nextDec.mainBillAmount, '');
-    assert.equal(nextDec.unitDrafts['unit-main-prince'].previousReading, '1699');
+    assert.equal(nextDec.zoneDrafts['zone-main-elec-upper'].previousReading, '1699');
+    assert.equal(nextDec.unitDrafts['unit-main-prince'].previousReading, '355');
     assert.equal(nextDec.unitDrafts['unit-main-prince'].currentReading, '');
+    assert.equal(nextDec.unitDrafts['unit-main-neighbor'].previousReading, '488');
   });
 
   it('finds the most recent previous bill for reference values and rolls over readings chronologically', () => {
@@ -138,6 +144,7 @@ describe('networkMapper + seed presets', () => {
     decDraft.mainTotalUsage = '300';
     decDraft.zoneDrafts['zone-main-elec-upper'].previousReading = '1000';
     decDraft.zoneDrafts['zone-main-elec-upper'].currentReading = '1120';
+    decDraft.unitDrafts['unit-main-prince'].previousReading = '1700';
     decDraft.unitDrafts['unit-main-prince'].currentReading = '1739';
     decDraft.unitDrafts['unit-main-neighbor'].previousReading = '448';
     decDraft.unitDrafts['unit-main-neighbor'].currentReading = '454';

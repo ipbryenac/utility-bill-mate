@@ -3,6 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
+import { Image } from 'react-native';
 import {
   serializeBackup,
   type BackupPhoto,
@@ -10,6 +11,12 @@ import {
 } from '../db/backupFormat.ts';
 
 const METERS_FOLDER = 'meters';
+
+const BUNDLED_METER_ASSETS: Record<string, number> = {
+  'asset:upper-floor-nov-2026': require('../../assets/meters/upper-floor-nov-2026.jpg'),
+  'asset:unit-a-nov-2026': require('../../assets/meters/unit-a-nov-2026.jpg'),
+  'asset:unit-b-nov-2026': require('../../assets/meters/unit-b-nov-2026.jpg'),
+};
 
 function getMetersDirectory(): Directory {
   return new Directory(Paths.document, METERS_FOLDER);
@@ -25,6 +32,9 @@ function ensureMetersDirectory(): Directory {
 
 export function resolveMeterPhotoUri(relativePath: string | null): string | null {
   if (!relativePath) return null;
+  if (relativePath in BUNDLED_METER_ASSETS) {
+    return Image.resolveAssetSource(BUNDLED_METER_ASSETS[relativePath])?.uri ?? null;
+  }
   if (relativePath.startsWith('file://') || relativePath.startsWith('content://')) {
     return relativePath;
   }
@@ -139,6 +149,7 @@ function mimeTypeForPath(path: string): string {
  */
 function normalizeMeterPhotoPath(uri: string | null): string | null {
   if (!uri) return null;
+  if (uri.startsWith('asset:')) return null;
   if (uri.startsWith(`${METERS_FOLDER}/`)) return uri;
 
   const marker = `/${METERS_FOLDER}/`;

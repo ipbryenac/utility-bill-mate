@@ -88,12 +88,15 @@ describe('BillingRepository (SQLite)', () => {
     workspaces = await repo.listWorkspaces();
     const updatedMain = workspaces[0];
     const draft = createDraftFromWorkspace(updatedMain, 'electric', '2026-12');
-    assert.equal(draft.unitDrafts['unit-main-prince'].previousReading, '1699');
+    assert.equal(draft.zoneDrafts['zone-main-elec-upper'].previousReading, '1699');
+    assert.equal(draft.unitDrafts['unit-main-prince'].previousReading, '355');
+    assert.equal(draft.unitDrafts['unit-main-neighbor'].previousReading, '488');
 
     draft.mainBillAmount = '4500';
     draft.mainTotalUsage = '300';
     draft.zoneDrafts['zone-main-elec-upper'].previousReading = '1000';
     draft.zoneDrafts['zone-main-elec-upper'].currentReading = '1120';
+    draft.unitDrafts['unit-main-prince'].previousReading = '1700';
     draft.unitDrafts['unit-main-prince'].currentReading = '1739';
     draft.unitDrafts['unit-main-neighbor'].previousReading = '200';
     draft.unitDrafts['unit-main-neighbor'].currentReading = '265';

@@ -256,12 +256,7 @@ export default function App() {
             getCurrentMonthString(),
           );
           setDraft(
-            createDraftForMonth(
-              wsList[0],
-              "electric",
-              landingMonth,
-              cycleList,
-            ),
+            createDraftForMonth(wsList[0], "electric", landingMonth, cycleList),
           );
         }
       } catch (err) {
