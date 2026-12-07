@@ -24,6 +24,7 @@ interface MeterRowCardProps {
   draft: MeterDraftEntry;
   computedBaseUsage?: number;
   computedRemainderUsage?: number;
+  allocatedUsage?: number;
   computedAmount?: number | null;
   onChangeDraft: (patch: Partial<MeterDraftEntry>) => void;
   onCapturePhoto: () => void;
@@ -47,6 +48,7 @@ export function MeterRowCard({
   draft,
   computedBaseUsage,
   computedRemainderUsage = 0,
+  allocatedUsage,
   computedAmount,
   onChangeDraft,
   onCapturePhoto,
@@ -169,12 +171,65 @@ export function MeterRowCard({
               accessibilityLabel={`${title} current meter reading`}
             />
           </View>
-          <View style={styles.usagePill}>
-            <Text style={styles.usageLabel}>Used</Text>
-            <Text style={styles.usageValue}>
-              {computedBaseUsage !== undefined ? computedBaseUsage : 0} {unitLabel}
+          <View
+            style={[
+              styles.usagePill,
+              allocatedUsage !== undefined && styles.usagePillWide,
+              allocatedUsage !== undefined &&
+                allocatedUsage > (computedBaseUsage ?? 0) + 1e-6 &&
+                styles.usagePillError,
+            ]}
+          >
+            <Text style={styles.usageLabel}>
+              {allocatedUsage !== undefined ? 'Used / Alloc' : 'Used'}
             </Text>
+            <Text
+              style={[
+                styles.usageValue,
+                allocatedUsage !== undefined &&
+                  allocatedUsage > (computedBaseUsage ?? 0) + 1e-6 &&
+                  styles.usageValueError,
+              ]}
+            >
+              {allocatedUsage !== undefined
+                ? `${computedBaseUsage ?? 0}/${allocatedUsage} ${unitLabel}`
+                : `${computedBaseUsage !== undefined ? computedBaseUsage : 0} ${unitLabel}`}
+            </Text>
+            {allocatedUsage !== undefined ? (
+              <Text
+                style={[
+                  styles.usageSubValue,
+                  allocatedUsage > (computedBaseUsage ?? 0) + 1e-6 && styles.usageValueError,
+                ]}
+                numberOfLines={1}
+              >
+                {allocatedUsage > (computedBaseUsage ?? 0) + 1e-6
+                  ? `${Number((allocatedUsage - (computedBaseUsage ?? 0)).toFixed(2))} over`
+                  : `${Number(((computedBaseUsage ?? 0) - allocatedUsage).toFixed(2))} left`}
+              </Text>
+            ) : null}
           </View>
+        </View>
+      ) : null}
+
+      {showSubmeterInputs &&
+      !isExcluded &&
+      allocatedUsage !== undefined &&
+      allocatedUsage <= (computedBaseUsage ?? 0) + 1e-6 ? (
+        <View style={styles.allocBar}>
+          <Text style={styles.allocBarText}>
+            <Text style={styles.bold}>
+              {allocatedUsage} {unitLabel}
+            </Text>{' '}
+            allocated,{' '}
+            <Text style={styles.bold}>
+              {Number(((computedBaseUsage ?? 0) - allocatedUsage).toFixed(2))} {unitLabel}
+            </Text>{' '}
+            left
+            {(computedBaseUsage ?? 0) - allocatedUsage > 1e-6
+              ? ' (divided among floor units)'
+              : ''}
+          </Text>
         </View>
       ) : null}
 
@@ -487,6 +542,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minWidth: 72,
   },
+  usagePillWide: {
+    minWidth: 92,
+    paddingHorizontal: 8,
+  },
+  usagePillError: {
+    backgroundColor: COLORS.dangerSoft,
+    borderColor: COLORS.danger,
+  },
   usageLabel: {
     fontSize: 10,
     color: COLORS.textMuted,
@@ -496,6 +559,26 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.primaryDark,
+  },
+  usageValueError: {
+    color: COLORS.danger,
+  },
+  usageSubValue: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+    marginTop: 1,
+  },
+  allocBar: {
+    marginTop: SPACING.xs + 2,
+    backgroundColor: COLORS.cardMuted,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 5,
+  },
+  allocBarText: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
   },
   infoBanner: {
     backgroundColor: COLORS.cardMuted,

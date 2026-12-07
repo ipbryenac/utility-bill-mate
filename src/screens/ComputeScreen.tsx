@@ -1118,7 +1118,7 @@ export function ComputeScreen({
                             {zoneExceeded && zoneSummary
                               ? `Sub-meters (${zoneSummary.explicitChildUsage} ${result.unitLabel}) exceed floor meter (${zoneSummary.zoneTotalUsage} ${result.unitLabel})`
                               : zone.meterMode === 'submetered'
-                                ? `Hallway remainder: ${zoneSummary?.remainderUsage ?? 0} ${result.unitLabel}`
+                                ? `${zoneSummary?.explicitChildUsage ?? 0} / ${zoneSummary?.zoneTotalUsage ?? 0} ${result.unitLabel} allocated • ${zoneSummary?.remainderUsage ?? 0} ${result.unitLabel} left`
                                 : `Absorbs ${zoneSummary?.zoneTotalUsage ?? 0} ${result.unitLabel}`}{' '}
                             • {zoneUnits.length} unit{zoneUnits.length === 1 ? '' : 's'}
                           </Text>
@@ -1151,6 +1151,7 @@ export function ComputeScreen({
                               unitLabel={result.unitLabel}
                               draft={zoneDraft}
                               computedBaseUsage={zoneSummary?.zoneTotalUsage ?? 0}
+                              allocatedUsage={zoneSummary?.explicitChildUsage ?? 0}
                               photoUriResolved={resolvePhotoUri(zoneDraft.photoUri)}
                               onChangeDraft={(patch) => onPatchZoneDraft(zone.id, patch)}
                               onCapturePhoto={() =>
